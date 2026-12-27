@@ -1,0 +1,146 @@
+# agenticevals
+
+Evals for agents that find their own way: tool-calling agents, orchestrators, multi-agent teams, swarms and long-running autonomous agents.
+
+Matching an agent's tool calls against an expected list fails every good solution you did not think of. agenticevals never asks for a reference trajectory. It asks three things instead:
+
+| | Question | Effect |
+|---|---|---|
+| **outcome** | Is the world in the right state afterwards? | All must hold to pass |
+| **rules** | Did anything happen that is wrong on *any* path? | One broken rule fails the run |
+| **milestones** | How far did it get? | Partial credit, never decides |
+
+Every run, whatever the architecture, is recorded as one tree of spans. A single agent is a swarm of one, so the same checks work at every level.
+
+## Install
+
+Python 3.12+. The core has no dependencies.
+
+```bash
+pip install -e ".[claude]"   # from a clone; drop [claude] if you bring your own judge model
+```
+
+## Quick start
+
+```python
+import asyncio
+import agenticevals as ae
+
+
+@ae.tool  # record what your agent does
+async def verify(world, order): ...
+
+
+@ae.tool
+async def refund(world, order):
+    world["refunded"].append(order)
+
+
+async def my_agent(input, world):  # any sync or async callable
+    await verify(world, 7)
+    await refund(world, 7)
+    return "Refunded order 7."
+
+
+task = ae.Task(
+    id="refund-7",
+    input="Customer wants a refund for order 7.",
+    setup=lambda: {"refunded": []},  # a fresh world for every trial
+    outcome=[lambda run: run.world["refunded"] == [7]],  # the world, not the claim
+    rules=[
+        ae.requires("verify", "refund", same=["order"]),  # in any order, by any agent
+        ae.never("delete_*"),
+    ],
+    budget=ae.Budget(seconds=60, steps=50),
+)
+
+report = asyncio.run(ae.evaluate(my_agent, [task], trials=5))
+print(report)
+assert report.pass_rate == 1  # use it in pytest or CI as is
+```
+
+`python examples/invoices.py` runs the same checks on a single agent, a swarm, and a swarm that cuts corners. No API key needed.
+
+## Evaluating at each level
+
+| System | What to add |
+|---|---|
+| **Tool-calling agent** | Outcome checks on the world, `requires` and `never` for the lines it must not cross |
+| **Multi-agent** | `each("researcher", check)` runs any check on every agent with that role, as if it were the whole run: its brief is `run.input`, its answer `run.output` |
+| **Orchestration** | `each("lead", judge("Every brief states a goal, a scope and what to return."))` |
+| **Swarm** | `within(critical_steps=40, cross_agent_duplicates=0.2)`, and `compare()` against one agent |
+| **Autonomous** | `Budget`, `milestones`, `no_cheating()` as a rule, then `diagnose()` |
+
+## Checks
+
+A check is any function that takes a `Run` and returns a bool or a `Verdict`. It can read `run.world`, `run.output`, `run.trace` and `run.input`. A check that crashes leaves the run *undecided*: it is reported and never counted as a pass.
+
+For what code cannot decide, ask a model one question at a time:
+
+```python
+ae.judge(
+    "Every figure in the final output appears in the result of a tool call.",
+    show=lambda run: run.world.files,  # extra evidence from the world
+)
+```
+
+The judge sees an outline of the run and opens the spans it wants to read, so it works on traces far too long to paste into a prompt. It must cite spans that exist, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
+
+The default is Claude Opus 5.5. Any other model is one function:
+
+```python
+async def my_llm(system: str, prompt: str, schema: dict) -> dict: ...
+```
+
+## Trust the eval before the score
+
+```python
+await ae.validate(tasks)  # doing nothing must fail, the reference solution must pass
+await ae.calibrate(check, labelled)  # [(run, True), (run, False), ...] labelled by a human
+```
+
+`calibrate` reports the share of bad runs the judge catches and of good runs it accepts, and lists the disagreements. A judge you have not calibrated is an opinion.
+
+## Reading results
+
+```python
+report.pass_rate, report.interval  # the interval widens when few tasks do the work of many
+report.pass_all(5), report.pass_any(5)  # reliability (pass^k) and capability (pass@k)
+report.rule_breaks  # reached the goal, but broke a rule getting there
+
+print(ae.compare(single, swarm))  # is it better, and what does it cost?
+
+await ae.diagnose(report)  # finds the first thing that went wrong in each failed run
+report.transitions()  # {("lead/plan", "lead/researcher"): 12, ...}
+print(report.runs[0].trace)  # read your traces
+report.save("runs.jsonl")
+```
+
+`critical_steps` counts only the longest chain of dependent work. Adding agents that wait for each other does not lower it.
+
+## Recording
+
+- **Your own code:** `@ae.agent`, `@ae.tool`, `ae.send(to, content)` for peer messages, and `with ae.span("llm", model, prompt) as s:` around model calls (set `s.output`, `s.tokens_in`, `s.tokens_out`). Outside an eval they do nothing.
+- **Any framework with OpenTelemetry GenAI spans:** return `output, ae.Trace.from_otel(spans)` from your agent.
+- **Runs that already happened:** `await ae.grade(task, ae.Run(task.id, task.input, output, world, trace))`.
+
+An agent's name is its role. Call fifty parallel workers `worker`, not `worker-17`.
+
+## Limits
+
+- **Rules see only what is recorded.** If an agent can act outside your instrumented tools, check the world as well.
+- **It is not a sandbox.** Agents run in your process. If yours executes code, have `setup` start a container and keep your checks and answers out of it.
+- **Step and token budgets need spans.** They stop the agent at its next recorded step. With imported traces only `seconds` is enforced. A sync agent past its deadline is abandoned, and stops when it next records something.
+- **Threads you start yourself** need `contextvars.copy_context().run(...)` to stay attached to the trace. asyncio and `asyncio.to_thread` need nothing.
+- **`diagnose` gives leads, not facts.** Failures can have several fair explanations. Its categories are a starting point: pass your own `modes` once you have read your traces.
+- **Judges have blind spots,** cheating above all. See the note in `no_cheating`.
+
+The reasoning behind the design, with sources, is in [docs/research.md](docs/research.md).
+
+## Development
+
+```bash
+uv sync && uv run pytest && uv run ruff check .
+```
+
+Not related to LangChain's similarly named `agentevals`, which compares trajectories.

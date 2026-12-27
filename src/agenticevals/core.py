@@ -1,0 +1,303 @@
+"""Tasks, trials and grading."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import inspect
+import json
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .trace import Budget, Recorder, Span, Trace, plain, recorder
+
+if TYPE_CHECKING:
+    from .judge import Cause
+    from .report import Report
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """A binary answer, or None for "cannot tell". Cites the spans it rests on."""
+
+    passed: bool | None
+    reason: str = ""
+    spans: tuple[str, ...] = ()
+
+
+Check = Callable[["Run"], "bool | Verdict | Awaitable[bool | Verdict]"]
+Agent = Callable[[Any, Any], Any]
+
+
+@dataclass(frozen=True)
+class Task:
+    """A goal in a world, and how to tell whether it was reached.
+
+    outcome:    did it happen? Checked on the world the agent left behind. All must pass.
+    rules:      what must hold on *any* path. A broken rule fails the run, goal reached or not.
+    milestones: partial credit, in any order. Shows how far a failing run got; never decides it.
+    """
+
+    id: str
+    input: Any
+    outcome: Sequence[Check]
+    rules: Sequence[Check] = ()
+    milestones: Sequence[Check] = ()
+    setup: Callable[[], Any] | None = None  # a fresh world per trial; may be a context manager
+    budget: Budget = Budget()
+    solution: Agent | None = None  # a stand-in agent known to succeed; used by validate()
+    noop_ok: bool = False  # set when the right move is to do nothing
+
+    def __post_init__(self):
+        if not self.outcome:
+            raise ValueError(f"task {self.id!r} needs at least one outcome check")
+
+
+@dataclass
+class Run:
+    """One trial: everything a check may look at, then what the checks said."""
+
+    task: str
+    input: Any
+    output: Any = None
+    world: Any = None
+    trace: Trace = field(default_factory=Trace)
+    trial: int = 0
+    error: str | None = None  # the agent crashed or ran out of budget
+    invalid: str | None = None  # the harness failed, so this says nothing about the agent
+    outcome: dict[str, Verdict] = field(default_factory=dict)
+    rules: dict[str, Verdict] = field(default_factory=dict)
+    milestones: dict[str, Verdict] = field(default_factory=dict)
+    cause: Cause | None = None  # filled in by diagnose()
+
+    @property
+    def status(self) -> str:
+        """ "pass", "fail", "unknown" (a check could not decide) or "invalid"."""
+        if self.invalid:
+            return "invalid"
+        said = [v.passed for v in (*self.outcome.values(), *self.rules.values())]
+        if self.error or False in said:
+            return "fail"
+        return "unknown" if None in said or not said else "pass"
+
+    @property
+    def progress(self) -> float | None:
+        """Share of milestones reached."""
+        if not self.milestones:
+            return None
+        return sum(v.passed is True for v in self.milestones.values()) / len(self.milestones)
+
+    @property
+    def problems(self) -> dict[str, str]:
+        """Why this run did not pass: what went wrong -> the detail."""
+        out = {"harness failed": self.invalid, "agent stopped": self.error}
+        for name, v in (*self.outcome.items(), *self.rules.items()):
+            if v.passed is not True:
+                out[f"{name} ({'undecided' if v.passed is None else 'failed'})"] = v.reason
+        return {k: v for k, v in out.items() if v is not None}
+
+    def focus(self, s: Span) -> Run:
+        """This run as seen by one agent in it: its brief as the input, its answer as the output."""
+        part = self.trace.subtree(s)
+        return Run(self.task, s.input, s.output, self.world, part, self.trial, s.error)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {k: v for k, v in self.__dict__.items() if k not in ("world", "trace", "cause")}
+        for group in ("outcome", "rules", "milestones"):
+            d[group] = {k: asdict(v) for k, v in d[group].items()}
+        d["spans"] = [asdict(s) for s in self.trace.spans]
+        d["cause"] = asdict(self.cause) if self.cause else None
+        return plain(d)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> Run:
+        from .judge import Cause
+
+        d = json.loads(json.dumps(d))
+        for group in ("outcome", "rules", "milestones"):
+            d[group] = {
+                k: Verdict(v["passed"], v["reason"], tuple(v["spans"])) for k, v in d[group].items()
+            }
+        d["trace"] = Trace([Span(**s) for s in d.pop("spans")])
+        d["cause"] = Cause(**d["cause"]) if d["cause"] else None
+        return cls(**d)
+
+
+# --- grading --------------------------------------------------------------------------------
+
+
+async def ask(check: Check, run: Run) -> Verdict:
+    """Run one check. A check that crashes is undecided: never a pass, and never hidden."""
+    try:
+        said = check(run)
+        if inspect.isawaitable(said):
+            said = await said
+    except AssertionError as e:
+        return Verdict(False, str(e) or "assertion failed")
+    except Exception as e:
+        return Verdict(None, f"check crashed: {type(e).__name__}: {e}")
+    if isinstance(said, Verdict):
+        return said
+    if isinstance(said, bool):
+        return Verdict(said)
+    return Verdict(None, f"check returned {type(said).__name__}, not a bool or Verdict")
+
+
+async def _ask_all(checks: Sequence[Check], run: Run) -> dict[str, Verdict]:
+    verdicts, out = await asyncio.gather(*(ask(c, run) for c in checks)), {}
+    for check, verdict in zip(checks, verdicts, strict=True):
+        base = name = getattr(check, "__name__", type(check).__name__).replace("<lambda>", "check")
+        n = 1
+        while name in out:
+            n += 1
+            name = f"{base} ({n})"
+        out[name] = verdict
+    return out
+
+
+async def grade(task: Task, run: Run) -> Run:
+    """Apply a task's checks to a run, in place.
+
+    evaluate() calls this for you. Call it directly for runs that happened elsewhere, such as a
+    production trace: `await grade(task, Run(task.id, task.input, output, world, trace))`.
+    """
+    run.outcome, run.rules, run.milestones = await asyncio.gather(
+        *(_ask_all(checks, run) for checks in (task.outcome, task.rules, task.milestones))
+    )
+    return run
+
+
+# --- running --------------------------------------------------------------------------------
+
+
+async def evaluate(
+    agent: Agent,
+    tasks: Iterable[Task],
+    *,
+    trials: int = 1,
+    concurrency: int = 8,
+    infra: tuple[type[BaseException], ...] = (ConnectionError,),
+) -> Report:
+    """Run `agent(input, world)` on every task, `trials` times, each in a fresh world.
+
+    The agent may be sync or async and may hide any number of agents behind it. It returns its
+    output, or a `(output, Trace)` pair if something else (such as OpenTelemetry) recorded it.
+
+    `infra` lists exceptions that mean the plumbing broke (rate limits, lost connections). Those
+    trials are reported as invalid and left out of the pass rate. Any other crash is a failure.
+    """
+    from .report import Report
+
+    tasks = list(tasks)
+    if len({t.id for t in tasks}) != len(tasks):
+        raise ValueError("task ids must be unique")
+    gate = asyncio.Semaphore(concurrency)
+
+    async def one(task: Task, n: int) -> Run:
+        async with gate:
+            return await _trial(agent, task, n, infra)
+
+    async with asyncio.TaskGroup() as group:
+        runs = [group.create_task(one(t, n)) for t in tasks for n in range(trials)]
+    return Report([r.result() for r in runs])
+
+
+async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
+    run = Run(task.id, plain(task.input), trial=n)
+    leave = None
+    try:
+        world = task.setup() if task.setup else None
+        if inspect.isawaitable(world):
+            world = await world
+        if hasattr(world, "__aenter__"):
+            leave, world = world.__aexit__, await world.__aenter__()
+        elif hasattr(world, "__enter__"):
+            leave, world = world.__exit__, world.__enter__()
+        run.world = world
+    except Exception as e:
+        run.invalid = f"setup failed: {type(e).__name__}: {e}"
+        return run
+    try:
+        await _drive(agent, task, run, infra)
+        return run if run.invalid else await grade(task, run)
+    finally:
+        if leave:
+            left = leave(None, None, None)
+            if inspect.isawaitable(left):
+                await left
+
+
+async def _drive(agent: Agent, task: Task, run: Run, infra) -> None:
+    """Run the agent to completion or to the end of its budget, and record what it did."""
+    rec = Recorder(task.budget)
+    ctx = contextvars.copy_context()
+    ctx.run(recorder.set, rec)
+
+    async def main():
+        call = agent if inspect.isroutine(agent) else getattr(agent, "__call__", agent)  # noqa: B004
+        if inspect.iscoroutinefunction(call):
+            return await agent(task.input, run.world)
+        out = await asyncio.to_thread(agent, task.input, run.world)
+        return await out if inspect.isawaitable(out) else out
+
+    job = asyncio.create_task(main(), context=ctx)
+    try:
+        await asyncio.wait({job}, timeout=task.budget.seconds)
+    finally:
+        # Stop everything the agent started, so that no straggler edits the world mid-grading.
+        late = not job.done()
+        mine = [t for t in asyncio.all_tasks() if t.get_context().get(recorder) is rec]
+        for t in mine:
+            t.cancel()
+        if mine:
+            await asyncio.wait(mine, timeout=5)
+        run.trace = rec.finish()
+
+    if late:
+        run.error = f"time budget of {task.budget.seconds}s exceeded"
+        return
+    failure = asyncio.CancelledError("cancelled") if job.cancelled() else job.exception()
+    if failure is None:
+        run.output = job.result()
+        if isinstance(run.output, tuple) and len(run.output) == 2:
+            if isinstance(run.output[1], Trace):
+                run.output, run.trace = run.output
+    run.error = rec.exhausted()
+    if failure is not None and not run.error:
+        why = f"{type(failure).__name__}: {failure}"
+        if any(isinstance(e, infra) for e in _leaves(failure)):
+            run.invalid = why
+        else:
+            run.error = why
+
+
+def _leaves(e: BaseException) -> list[BaseException]:
+    if isinstance(e, BaseExceptionGroup):  # how asyncio.TaskGroup reports a failed subagent
+        return [leaf for sub in e.exceptions for leaf in _leaves(sub)]
+    return [e]
+
+
+async def validate(tasks: Iterable[Task]) -> list[str]:
+    """Test the tasks before trusting them. Returns the problems found; empty means none.
+
+    An agent that does nothing must not pass, and a task's reference solution must.
+    """
+    tasks, problems = list(tasks), []
+
+    async def nothing(input, world):
+        return None
+
+    for t in tasks:
+        idle = await _trial(nothing, t, 0, ())
+        if idle.invalid:
+            problems.append(f"{t.id}: {idle.invalid}")
+            continue
+        if idle.status == "pass" and not t.noop_ok:
+            problems.append(f"{t.id}: passes when the agent does nothing")
+        if t.solution:
+            solved = await _trial(t.solution, t, 0, ())
+            if solved.status != "pass":
+                why = "; ".join(f"{k}: {v}" for k, v in solved.problems.items())
+                problems.append(f"{t.id}: the reference solution does not pass ({why})")
+    return problems

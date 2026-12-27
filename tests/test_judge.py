@@ -1,0 +1,138 @@
+import asyncio
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
+import pytest
+
+from agenticevals import Report, Run, Span, Task, Trace, Verdict, claude, diagnose, grade, judge
+
+
+def reply(action="answer", **kw):
+    return {"reason": "because", "action": action, "read": [], "cite": [], "verdict": "pass", **kw}
+
+
+def scripted(*replies):
+    prompts, todo = [], list(replies)
+
+    async def llm(system, prompt, schema):
+        prompts.append(prompt)
+        return todo.pop(0) if len(todo) > 1 else todo[0]
+
+    llm.prompts = prompts
+    return llm
+
+
+@pytest.fixture
+def run():
+    return Run(
+        "t",
+        "book it",
+        output="Booked.",
+        trace=Trace(
+            [
+                Span("agent", "lead", id="s1", start=0, end=9),
+                Span("tool", "plan", id="s2", parent="s1", start=1, end=2),
+                Span("agent", "worker", id="s3", parent="s1", start=3, end=8),
+                Span(
+                    "tool", "book", id="s4", parent="s3", start=4, end=5, output="x" * 900 + "END"
+                ),
+            ]
+        ),
+    )
+
+
+def verdict(check, run):
+    return next(iter(asyncio.run(grade(Task("t", None, [check]), run)).outcome.values()))
+
+
+def test_judge_opens_spans_before_deciding(run):
+    llm = scripted(
+        reply("read", read=["s4"], verdict="unknown"), reply(verdict="fail", cite=["s4"])
+    )
+    v = verdict(judge("It is booked", llm=llm, show=lambda r: {"bookings": 0}), run)
+    assert v == Verdict(False, "because", ("s4",))
+    assert "END" not in llm.prompts[0] and "END" in llm.prompts[1]
+    assert '{"bookings": 0}' in llm.prompts[0]
+
+
+def test_long_spans_can_be_paged(run):
+    llm = scripted(reply("read", read=["s4"]), reply("read", read=["s4+600", "s99"]), reply())
+    assert verdict(judge("ok", llm=llm, size=600), run).passed
+    assert 'read "s4+600"' in llm.prompts[1] and "END" not in llm.prompts[1]
+    assert "There is no span 's99'" in llm.prompts[2]
+
+
+@pytest.mark.parametrize(
+    "said", [reply(verdict="unknown"), reply(cite=["s99"]), reply("read", read=["s1"]), {"bad": 1}]
+)
+def test_an_unusable_answer_is_undecided(run, said):
+    assert verdict(judge("ok", llm=scripted(said), rounds=2), run).passed is None
+
+
+def test_a_split_panel_is_undecided(run):
+    yes, no = scripted(reply()), scripted(reply(verdict="fail"))
+    assert verdict(judge("ok", llm=[yes, yes]), run).passed is True
+    split = verdict(judge("ok", llm=[yes, no]), run)
+    assert split.passed is None and "judges disagree" in split.reason
+
+
+def test_diagnose_locates_the_transition(run):
+    run.outcome = {"booked": Verdict(False, "no booking")}
+    fine = Run("t", None, outcome={"booked": Verdict(True)})
+    llm = scripted(reply(span="s3", mode="bad_plan"))
+    report = Report([run, fine])
+    asyncio.run(diagnose(report, llm=llm))
+    assert (run.cause.mode, run.cause.span) == ("bad_plan", "s3") and fine.cause is None
+    assert report.transitions() == {("lead/plan", "lead/worker"): 1}
+    assert "no booking" in llm.prompts[0]
+
+
+def test_a_failed_diagnosis_does_not_invent_a_cause(run):
+    run.error = "crashed"
+    asyncio.run(diagnose([run], llm=scripted(reply(span="s99", mode="other"))))
+    assert run.cause.mode == "undiagnosed" and not Report([run]).transitions()
+
+
+def test_claude_adapter_speaks_the_api(run, monkeypatch):
+    """The real SDK against a local server: checks the request, and how a refusal is handled."""
+    seen, stops = [], ["end_turn", "refusal"]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+            body = json.dumps(
+                {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "content": [{"type": "text", "text": json.dumps(reply())}],
+                    "stop_reason": stops.pop(0),
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    try:
+        check = judge("ok", llm=claude())
+        assert verdict(check, run).passed is True
+        refused = verdict(check, run)
+    finally:
+        server.shutdown()
+    assert refused.passed is None and "refusal" in refused.reason
+    config = seen[0]["output_config"]
+    assert config["effort"] == "high" and config["format"]["type"] == "json_schema"
+    assert config["format"]["schema"]["additionalProperties"] is False

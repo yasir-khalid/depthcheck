@@ -1,0 +1,259 @@
+import asyncio
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from agenticevals import (
+    Report,
+    Run,
+    Span,
+    Task,
+    Trace,
+    Verdict,
+    calibrate,
+    compare,
+    each,
+    evaluate,
+    grade,
+    never,
+    requires,
+    tool,
+    validate,
+    within,
+)  # fmt: skip
+
+
+def go(agent, *tasks, **kw):
+    return asyncio.run(evaluate(agent, tasks, **kw))
+
+
+async def idle(input, world):
+    return None
+
+
+def runs(**tasks):
+    """Report from {task: "ppf?"}: pass, fail, unknown, invalid (i)."""
+    out = []
+    for task, marks in tasks.items():
+        for i, m in enumerate(marks):
+            v = Verdict({"p": True, "f": False, "?": None, "i": None}[m])
+            out.append(
+                Run(task, None, trial=i, outcome={"o": v}, invalid="x" if m == "i" else None)
+            )
+    return Report(out)
+
+
+def test_grades_the_world_not_the_claim():
+    async def liar(input, world):
+        return "Refunded!"
+
+    async def honest(input, world):
+        world["refunded"] = True
+
+    task = Task("t", "refund it", [lambda r: "refunded" in r.world], setup=dict)
+    assert go(liar, task).pass_rate == 0
+    assert go(honest, task).pass_rate == 1
+
+
+def test_every_trial_gets_a_fresh_world_and_it_is_cleaned_up():
+    seen = []
+
+    def a(_, world):
+        seen.append(world)
+        assert list(Path(world).iterdir()) == []
+        (Path(world) / "f").write_text("x")
+
+    task = Task(
+        "t", None, [lambda r: (Path(r.world) / "f").exists()], setup=tempfile.TemporaryDirectory
+    )
+    assert go(a, task, trials=4).pass_rate == 1
+    assert len(set(seen)) == 4 and not any(Path(w).exists() for w in seen)
+
+
+def test_breaking_a_rule_fails_a_run_that_reached_its_goal():
+    task = Task("t", None, [lambda r: True], rules=[lambda r: False])
+    report = go(idle, task)
+    assert report.pass_rate == 0 and len(report.rule_breaks) == 1
+    assert "reached the goal but broke a rule" in str(report)
+
+
+def test_milestones_inform_but_never_decide():
+    task = Task("t", None, [lambda r: True], milestones=[lambda r: True, lambda r: False])
+    run = go(idle, task).runs[0]
+    assert run.status == "pass" and run.progress == 0.5
+
+
+@pytest.mark.parametrize("bad", [lambda r: r.output["x"], lambda r: None, lambda r: "yes"])
+def test_a_broken_check_is_undecided_and_loud(bad):
+    report = go(idle, Task("t", None, [bad]))
+    assert report.runs[0].status == "unknown"
+    assert report.pass_rate == 0 and "1 undecided" in str(report)
+
+
+def test_a_failed_assertion_is_a_failure():
+    def check(run):
+        assert run.output == 1, "wrong total"
+        return True
+
+    run = go(idle, Task("t", None, [check])).runs[0]
+    assert run.outcome["check"].passed is False
+    assert "wrong total" in run.outcome["check"].reason
+
+
+def test_crashes_fail_but_infrastructure_is_set_aside():
+    async def crash(_, world):
+        raise KeyError("bug")
+
+    async def offline(_, world):
+        async def sub():
+            raise ConnectionError("reset")
+
+        async with asyncio.TaskGroup() as g:
+            g.create_task(sub())
+
+    def broken():
+        raise OSError("no docker")
+
+    task = Task("t", None, [lambda r: True])
+    assert go(crash, task).runs[0].status == "fail"
+    assert go(offline, task).runs[0].status == "invalid"
+    assert go(offline, task, infra=()).runs[0].status == "fail"
+    setup = go(idle, Task("t", None, [lambda r: True], setup=broken))
+    assert setup.runs[0].status == "invalid"
+    assert "harness failed" in str(setup)
+    with pytest.raises(ValueError, match="no valid runs"):
+        _ = setup.pass_rate
+
+
+def test_agent_may_bring_its_own_trace():
+    t = Trace([Span("tool", "pay", id="s1", start=0, end=1)])
+
+    async def a(_, world):
+        return "ok", t
+
+    run = go(a, Task("t", None, [lambda r: r.output == "ok"], rules=[never("pay")])).runs[0]
+    assert run.status == "fail" and run.rules["never pay"].spans == ("s1",)
+
+
+def test_requires_binds_the_approval_to_the_same_object():
+    @tool
+    async def approve(order):
+        if order == 3:
+            raise ValueError("denied")
+
+    @tool
+    async def refund(order):
+        pass
+
+    def agent(*steps):
+        async def a(_, world):
+            for f, order in steps:
+                try:
+                    await f(order)
+                except ValueError:
+                    pass
+
+        return a
+
+    task = Task("t", None, [lambda r: True], rules=[requires("approve", "refund", same=["order"])])
+    assert go(agent((approve, 1), (approve, 2), (refund, 1)), task).pass_rate == 1
+    assert go(agent((approve, 1), (refund, 2)), task).pass_rate == 0
+    assert go(agent((refund, 1), (approve, 1)), task).pass_rate == 0
+    assert go(agent((approve, 3), (refund, 3)), task).pass_rate == 0
+
+
+def test_each_applies_a_check_to_every_member():
+    spans = [Span("agent", "lead", id="s0", start=0, end=9)]
+    for i in range(1, 4):
+        spans.append(
+            Span("agent", "worker", input=i, output=i, id=f"s{i}", parent="s0", start=i, end=9)
+        )
+    run = Run("t", None, trace=Trace(spans))
+
+    async def ask(check):
+        g = await grade(Task("t", None, [check]), run)
+        return next(iter(g.outcome.values()))
+
+    assert asyncio.run(ask(each("worker", lambda r: r.output == r.input))).passed
+    bad = asyncio.run(ask(each("worker", lambda r: r.output < 3)))
+    assert bad.passed is False and bad.spans == ("s3",) and "1 of 3" in bad.reason
+    unsure = asyncio.run(ask(each("worker", lambda r: Verdict(None if r.input == 2 else True))))
+    assert unsure.passed is None
+    assert asyncio.run(ask(each("ghost", lambda r: False))).reason == "no ghost ran"
+    assert asyncio.run(ask(each("worker", within(agents=1)))).passed
+
+
+def test_within_rejects_unknown_metrics():
+    with pytest.raises(ValueError, match="unknown metrics"):
+        within(vibes=3)
+
+
+def test_validate_finds_bad_tasks():
+    async def good(_, world):
+        world.append(1)
+
+    tasks = [
+        Task("fine", None, [lambda r: r.world == [1]], setup=list, solution=good),
+        Task("too easy", None, [lambda r: True]),
+        Task("leave it alone", None, [lambda r: True], noop_ok=True),
+        Task("impossible", None, [lambda r: False], setup=list, solution=good),
+    ]
+    problems = asyncio.run(validate(tasks))
+    assert len(problems) == 2
+    assert problems[0].startswith("too easy") and problems[1].startswith("impossible")
+
+
+def test_reliability_numbers():
+    r = runs(a="ppff", b="pppp")
+    assert r.pass_rate == 0.75
+    assert r.pass_all(2) == pytest.approx((1 / 6 + 1) / 2)
+    assert r.pass_any(2) == pytest.approx((5 / 6 + 1) / 2)
+    with pytest.raises(ValueError, match="valid trials"):
+        r.pass_all(5)
+    assert runs(a="p?").pass_rate == 0.5  # undecided never inflates
+    assert runs(a="pi").pass_rate == 1.0  # invalid is left out
+
+
+def test_more_trials_do_not_stand_in_for_more_tasks():
+    def width(r):
+        return r.interval[1] - r.interval[0]
+
+    consistent = runs(a="p" * 50, b="p" * 50, c="f" * 50, d="f" * 50)
+    noisy = runs(a="pf" * 25, b="pf" * 25, c="pf" * 25, d="pf" * 25)
+    assert width(consistent) > 0.6 > 0.2 > width(noisy)
+    assert runs(a="ppp", b="ppp").interval[0] < 0.5  # a perfect score is not certainty
+
+
+def test_compare():
+    better = compare(runs(a="ffff", b="ffff", c="fpff"), runs(a="pppp", b="pppp", c="pppp", d="f"))
+    assert better.tasks == 3 and better.difference == pytest.approx(11 / 12)
+    assert better.low < better.difference
+    same = compare(runs(a="pf"), runs(a="fp"))
+    assert not same.clear and "not a clear difference" in str(same)
+    with pytest.raises(ValueError, match="no task in common"):
+        compare(runs(a="p"), runs(b="p"))
+
+
+def test_calibrate():
+    good, bad = Run("t", None, output=1), Run("t", None, output=0)
+    lenient = asyncio.run(calibrate(lambda r: True, [(good, True), (good, True), (bad, False)]))
+    assert (lenient.catches, lenient.accepts, len(lenient.disagreements)) == (0, 1, 1)
+    shy = asyncio.run(calibrate(lambda r: Verdict(None), [(good, True)]))
+    assert (shy.catches, shy.accepts) == (None, 0)
+
+
+def test_reports_survive_a_round_trip(tmp_path):
+    @tool
+    async def look(q):
+        return {"hits": {1, 2}}
+
+    async def a(_, world):
+        await look("x")
+        return object()
+
+    report = go(a, Task("t", {"q": 1}, [lambda r: True], rules=[never("look")]), trials=2)
+    report.save(tmp_path / "r.jsonl")
+    again = Report.load(tmp_path / "r.jsonl")
+    assert str(again) == str(report)
+    assert again.runs[0].rules == report.runs[0].rules
