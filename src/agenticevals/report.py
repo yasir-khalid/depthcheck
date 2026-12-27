@@ -82,13 +82,14 @@ class Report:
         ]
 
     def metrics(self) -> dict[str, float]:
-        """Trace metrics averaged over valid runs, plus tokens spent per success."""
+        """Trace metrics averaged over valid runs, plus tokens and cost per success."""
         rows = [r.trace.metrics() for rs in self.by_task.values() for r in rs]
         if not rows:
             return {}
         out = {k: mean(row[k] for row in rows) for k in rows[0]}
         wins = self.count("pass")
-        out["tokens_per_pass"] = sum(row["tokens"] for row in rows) / wins if wins else float("inf")
+        for k in ("tokens", "cost"):
+            out[f"{k}_per_pass"] = sum(row[k] for row in rows) / wins if wins else float("inf")
         return out
 
     def transitions(self) -> Counter[tuple[str, str]]:
@@ -126,7 +127,7 @@ class Report:
             out.append(
                 f"per run: {m['agents']:.3g} agents, {m['steps']:.3g} steps "
                 f"({m['critical_steps']:.3g} critical, {m['parallelism']:.2g}x parallel), "
-                f"{m['tokens']:,.0f} tokens"
+                f"{m['tokens']:,.0f} tokens" + (f", {m['cost']:.3g} cost" if m["cost"] else "")
             )
         if n := self.count("unknown"):
             out.append(f"! {n} undecided, counted as not passing: read these yourself")
@@ -180,8 +181,17 @@ class Comparison:
             f"(95% interval {self.low:+.0%} to {self.high:+.0%}, {self.tasks} tasks)"
             + ("" if self.clear else ", not a clear difference")
         ]
-        for name in ("critical_steps", "steps", "tokens", "tokens_per_pass"):
+        for name in (
+            "critical_steps",
+            "steps",
+            "tokens",
+            "cost",
+            "tokens_per_pass",
+            "cost_per_pass",
+        ):
             x, y = self.metrics[name]
+            if not x and not y:
+                continue
             ratio = f" ({y / x:.2g}x)" if x and x != float("inf") else ""
             out.append(f"{name}: {x:,.4g} -> {y:,.4g}{ratio}")
         return "\n".join(out)

@@ -10,9 +10,10 @@ dependencies = []
 
 [project.optional-dependencies]
 claude = ["anthropic>=1.0"]
+openrouter = ["openai>=2.0"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "anthropic>=1.0", "opentelemetry-sdk>=1.30"]
+dev = ["pytest>=8", "ruff>=0.8", "anthropic>=1.0", "openai>=2.0", "opentelemetry-sdk>=1.30"]
 
 [build-system]
 requires = ["hatchling"]
@@ -20,9 +21,12 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
 src = ["src"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC"]
+[tool.ruff.lint.per-file-ignores]
+"evals/*" = ["E501"]

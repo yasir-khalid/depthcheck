@@ -25,7 +25,7 @@ from typing import Any
 STEPS = ("llm", "tool")  # the span kinds that count as doing work
 METRICS = (
     "agents", "depth", "steps", "critical_steps", "parallelism", "tokens", "critical_tokens",
-    "messages", "tool_errors", "cross_agent_duplicates", "self_repeats", "seconds",
+    "cost", "messages", "tool_errors", "cross_agent_duplicates", "self_repeats", "seconds",
 )  # fmt: skip
 
 
@@ -38,6 +38,7 @@ class Span:
     error: str | None = None
     tokens_in: int = 0
     tokens_out: int = 0
+    cost: float = 0.0  # in whatever currency you record
     id: str = ""
     parent: str | None = None
     start: float = 0.0
@@ -120,7 +121,7 @@ _current: ContextVar[Span | None] = ContextVar("agenticevals_span", default=None
 
 @contextmanager
 def span(kind: str, name: str, input: Any = None) -> Iterator[Span]:
-    """Record one step. Set `.output`, `.tokens_in` and `.tokens_out` inside the block.
+    """Record one step. Set `.output`, `.tokens_in`, `.tokens_out` and `.cost` inside.
 
     Outside an eval this does nothing, so instrumented code can ship to production as is.
     """
@@ -298,6 +299,7 @@ class Trace:
             "parallelism": steps / critical if critical else 1.0,
             "tokens": sum(s.tokens for s in self.spans),
             "critical_tokens": self._critical(lambda s: s.tokens),
+            "cost": sum(s.cost for s in self.spans),
             "messages": len(self.of("message")),
             "tool_errors": sum(bool(s.error) for s in tools) / n,
             # Share of tool calls repeating one another agent, or the same agent, already made.

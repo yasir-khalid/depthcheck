@@ -1,0 +1,52 @@
+"""Run the live suites: `OPENROUTER_API_KEY=... uv run python -m evals.run [suite ...] --trials 5`
+
+Traces land in evals/results/<system>.jsonl.
+"""
+
+import argparse
+import asyncio
+import time
+from pathlib import Path
+
+import agenticevals as ae
+from evals import audit, coder, desk, incident, team
+from evals.harness import MODEL, providers
+
+RESULTS = Path(__file__).parent / "results"
+SYSTEMS = {
+    "desk": (desk.agent, desk),
+    "team": (team.agent, team),
+    "incident": (incident.agent, incident),
+    "audit-single": (audit.single, audit),
+    "audit-swarm": (audit.swarm, audit),
+    "coder": (coder.agent, coder),
+}
+
+
+async def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("systems", nargs="*", metavar="suite", help=", ".join(SYSTEMS))
+    args.add_argument("--trials", type=int, default=5)
+    args.add_argument("--concurrency", type=int, default=12)
+    args = args.parse_args()
+    if unknown := set(args.systems) - set(SYSTEMS):
+        raise SystemExit(f"no such suite: {', '.join(unknown)}; choose from {', '.join(SYSTEMS)}")
+    RESULTS.mkdir(exist_ok=True)
+    llm, reports = ae.openrouter(MODEL), {}
+    for name in args.systems or SYSTEMS:
+        agent, suite = SYSTEMS[name]
+        start = time.time()
+        reports[name] = report = await ae.evaluate(
+            agent, suite.tasks(llm), trials=args.trials, concurrency=args.concurrency
+        )
+        await ae.diagnose(report, llm=llm)
+        report.save(RESULTS / f"{name}.jsonl")
+        print(f"=== {name} ({time.time() - start:.0f}s)\n{report}\n", flush=True)
+    if {"audit-single", "audit-swarm"} <= reports.keys():
+        print("=== does the swarm beat one agent?")
+        print(ae.compare(reports["audit-single"], reports["audit-swarm"]))
+    print("\nserved by:", dict(providers.most_common()))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
