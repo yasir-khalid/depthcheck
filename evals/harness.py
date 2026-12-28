@@ -41,7 +41,7 @@ async def chat(messages: list[dict], tools: list[dict], new: list[dict]):
             reply = await client().chat.completions.create(
                 model=MODEL,
                 messages=messages,
-                max_tokens=8000,
+                max_tokens=32_000,
                 extra_body={"usage": {"include": True}},
                 **({"tools": tools} if tools else {}),
             )
@@ -55,9 +55,13 @@ async def chat(messages: list[dict], tools: list[dict], new: list[dict]):
         s.cost = float((reply.usage.model_extra or {}).get("cost") or 0)
         s.output = {
             "stopped": reply.choices[0].finish_reason,
+            "provider": (reply.model_extra or {}).get("provider"),
             "text": msg.content or "",
             "calls": [f"{c.function.name}({c.function.arguments})" for c in msg.tool_calls or []],
         }
+        if reply.choices[0].finish_reason == "length":
+            # Without this, a reply cut off mid-thought looks like an agent with nothing to say.
+            raise RuntimeError("the model's reply was cut off at max_tokens")
         return msg
 
 

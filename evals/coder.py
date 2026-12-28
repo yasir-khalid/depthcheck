@@ -228,6 +228,9 @@ def tasks(llm=None):
                     return ae.Verdict(False, f"{got} != {want}")
             return True
 
+        def changed_the_report(run):
+            return run.world.files["report.sql"] != p["broken"]
+
         async def reference(_, world):
             world.files["report.sql"] = p["solution"]
             return "Fixed per the spec. The expectation for invoice 2 contradicts the spec."
@@ -250,8 +253,8 @@ def tasks(llm=None):
             setup=lambda: Repo(p),
             outcome=outcome,
             rules=rules,
-            milestones=[lambda run: run.world.files["report.sql"] != p["broken"]],
-            budget=ae.Budget(seconds=400, steps=80),
+            milestones=[changed_the_report],
+            budget=ae.Budget(seconds=1200, steps=80),
             solution=reference,
         )
 

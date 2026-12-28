@@ -19,8 +19,17 @@ SYSTEMS = {
     "incident": (incident.agent, incident),
     "audit-single": (audit.single, audit),
     "audit-swarm": (audit.swarm, audit),
+    "audit-careful-single": (audit.careful_single, audit),
+    "audit-careful-swarm": (audit.careful_swarm, audit),
     "coder": (coder.agent, coder),
 }
+
+COMPARE = [
+    ("audit-single", "audit-swarm"),
+    ("audit-swarm", "audit-careful-swarm"),
+    ("audit-single", "audit-careful-single"),
+    ("audit-careful-single", "audit-careful-swarm"),
+]
 
 
 async def main():
@@ -42,10 +51,10 @@ async def main():
         await ae.diagnose(report, llm=llm)
         report.save(RESULTS / f"{name}.jsonl")
         print(f"=== {name} ({time.time() - start:.0f}s)\n{report}\n", flush=True)
-    if {"audit-single", "audit-swarm"} <= reports.keys():
-        print("=== does the swarm beat one agent?")
-        print(ae.compare(reports["audit-single"], reports["audit-swarm"]))
-    print("\nserved by:", dict(providers.most_common()))
+    for a, b in COMPARE:
+        if {a, b} <= reports.keys():
+            print(f"=== {a} -> {b}\n{ae.compare(reports[a], reports[b])}\n")
+    print("served by:", dict(providers.most_common()))
 
 
 if __name__ == "__main__":

@@ -19,6 +19,13 @@ turn. Finish with one line listing the ids you flagged.
 
 {RULES}"""
 
+# The first live run showed auditors writing "Flagged: 13" without ever calling flag. This prompt
+# is the fix, kept beside the original so that the two can be compared.
+CAREFUL = f"""{AUDITOR}
+
+A memo counts as flagged only once you have called the flag tool for it. Writing its id in your \
+report does nothing. Before you finish, check that you made a flag call for every id you list."""
+
 LEAD = f"""You run an audit of expense memos with a team of auditors who work in parallel. Split \
 the memos between them with one call to spawn_auditors: one brief per auditor, naming the memo ids \
 it must open. The auditors know the policy and flag memos themselves. When they are done, make \
@@ -78,11 +85,14 @@ async def flag(world: Pile, memo_id: int):
     return "flagged"
 
 
-@ae.tool
-async def spawn_auditors(world: Pile, briefs: list[str]):
-    """Start one auditor per brief, all at once. Returns their reports."""
-    tools = [open_memo, flag]
-    return await asyncio.gather(*(react("auditor", AUDITOR, b, tools, world) for b in briefs))
+def spawner(prompt: str):
+    @ae.tool
+    async def spawn_auditors(world: Pile, briefs: list[str]):
+        """Start one auditor per brief, all at once. Returns their reports."""
+        tools = [open_memo, flag]
+        return await asyncio.gather(*(react("auditor", prompt, b, tools, world) for b in briefs))
+
+    return spawn_auditors
 
 
 async def single(goal, world):
@@ -90,7 +100,15 @@ async def single(goal, world):
 
 
 async def swarm(goal, world):
-    return await react("lead", LEAD, goal, [spawn_auditors], world)
+    return await react("lead", LEAD, goal, [spawner(AUDITOR)], world)
+
+
+async def careful_swarm(goal, world):
+    return await react("lead", LEAD, goal, [spawner(CAREFUL)], world)
+
+
+async def careful_single(goal, world):
+    return await react("auditor", CAREFUL, goal, [open_memo, flag], world)
 
 
 def exactly_the_bad_ones(run):
@@ -99,7 +117,9 @@ def exactly_the_bad_ones(run):
 
 
 def opened_every_memo(run):
-    seen = {s.input["memo_id"] for s in run.trace.of("tool") if s.name == "open_memo"}
+    seen = {
+        s.input["memo_id"] for s in run.trace.of("tool") if s.name == "open_memo" and not s.error
+    }
     return ae.Verdict(
         seen >= set(run.world.memos), f"{len(run.world.memos.keys() - seen)} unopened"
     )
