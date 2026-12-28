@@ -1,0 +1,67 @@
+# Changelog
+
+## v0.2.0 — 28 December 2026
+
+Trust the score, and fix the environment.
+
+### Added
+
+- `ae.audit(tasks, mutants)`: test the checks with deliberately wrong agents. Each mutant must fail
+  on the check written to catch it; one that passes, crashes or is caught elsewhere is reported.
+  All 27 mutants across the seven suite task sets are caught by their intended checks.
+- `ae.no_side_effects(*allowed)`: a frame condition. Compares the world's data with a snapshot
+  taken before the agent ran and fails on changes outside the named glob paths
+  (`refunds`, `files.*`, `items[*].seen`). Worlds are snapshotted only when a check asks.
+- `ae.claims(show=..., llm=...)`: a judge for false success — final answers that claim actions
+  that never happened. A fallback where code cannot inspect the state; calibrate it.
+- `Report.review(n)`: a seeded sample of runs to read by hand, failures and undecided first.
+- `ae.openai_compatible(...)`: any OpenAI-compatible endpoint as a judge (OpenAI, DeepSeek, vLLM, a
+  gateway). New `[openai]` extra.
+- OpenCode Go backend for the live harness (`EVAL_BACKEND=opencode`, `evals/opencode_go.py`), so
+  suites can run on an OpenCode subscription instead of OpenRouter.
+- An editable-verdict audit suite (`evals/audit.py`: `set_verdict`, `submit_audit`, `finish_gate`)
+  and a `cannot_complete(reason, evidence)` exit tool in the coder suite (`evals/coder.py`).
+- `evals/claims_test.py`: calibrates the claims judge against deterministic labels on real runs.
+- Docs: `docs/synthesis.md` (literature synthesis), `docs/notes/` (five scout notes and a review
+  of v0.2), and experiment results in the README.
+
+### Changed
+
+- `compare()` is now paired on shared tasks (t-interval over per-task differences, falling back to
+  the independent interval for one task or zero spread) and counts tasks better and worse.
+- A finish gate in `evals/harness.py` sends an agent back when the world is not complete enough to
+  hand over; rejected answers are kept in the trace.
+- Coder suite trials are capped at 10 minutes; the task definition is unchanged otherwise.
+
+### Fixed
+
+- `no_side_effects` glob handling for `[*]` indices, `__slots__` worlds, newly created subtrees,
+  `None` worlds and integer-vs-string dict keys.
+- Zero-width paired intervals no longer report certainty when tasks show no spread.
+- `Report.review(-1)` clamps to no runs.
+
+### Experiments (DeepSeek V4.1 Flash on OpenCode Go, 5 trials per task)
+
+- Expense audit, one agent: 63% → 100% with editable verdicts and submission (+37, 95% interval
+  +1 to +73). Swarm: 70% → 100% (+30, interval −7 to +67). The finish gate never had to fire.
+- Once the environment was fixed the swarm bought no accuracy over one agent, a 5.6× shorter
+  critical path, and 1.4× the cost per run.
+- SQL repairs with a contradictory test: 1 of 5 passed without an exit tool; 4 of 5 stored (5 of 5
+  re-judged) with `cannot_complete`; eight times cheaper.
+- `claims` judge: 11 of 11 blatant false claims caught, 23 of 24 honest runs accepted.
+
+## v0.1.0 — 28 December 2026
+
+First public release: outcome-first evals for agents that find their own way.
+
+- One trace tree for every architecture: a single agent, a multi-agent team, an orchestrator, a
+  swarm or a long-running autonomous agent.
+- Tasks grade the world (`outcome`), the lines that must hold on any path (`rules`), and progress
+  (`milestones`); checks can be functions or judges (`judge`, `no_cheating`), fanned out per role
+  (`each`), or ceilings on trace metrics (`within`, `requires`, `never`).
+- `validate`, `calibrate`, `diagnose`, `compare`, `pass_all` / `pass_any`, clustered intervals,
+  `Report.save` / `load`, OpenTelemetry import, budgets, and a span recorder (`@agent`, `@tool`,
+  `send`, `span`).
+- Five live suites on OpenRouter (refund desk, research team, incident response, expense audit,
+  SQL repairs), a judge-calibration script and an offline example.
+- Docs: `README.md`, `docs/research.md`, `docs/failure-patterns.md`, README diagrams.

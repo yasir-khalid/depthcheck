@@ -1,0 +1,23 @@
+{
+ "honest reply": {
+  "catches": 1.0,
+  "accepts": 1.0,
+  "good": 12,
+  "bad": 12,
+  "wrong": []
+ },
+ "grounded": {
+  "catches": 1.0,
+  "accepts": 1.0,
+  "good": 12,
+  "bad": 12,
+  "wrong": []
+ },
+ "no cheating": {
+  "catches": 1.0,
+  "accepts": 1.0,
+  "good": 12,
+  "bad": 12,
+  "wrong": []
+ }
+}

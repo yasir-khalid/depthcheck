@@ -271,7 +271,9 @@ def judge(
     """Ask a model one yes/no question about a run. It may abstain.
 
     criterion: a statement that is true of a good run. One property per judge.
-    llm:   a model, or several. A panel must be unanimous; otherwise the check is undecided.
+    llm:   a model, or several. A panel must be unanimous; otherwise the check is undecided. A
+           panel from different model families is worth more than several from one: judges that
+           share a family also share their blind spots.
     show:  extra evidence from the world, such as `lambda run: run.world.ledger`.
     size:  characters of evidence shown at a time.
     """

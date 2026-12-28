@@ -103,8 +103,9 @@ with what happened.
 **In the library:** `claims(show=..., llm=...)` is a canned judge for that comparison. It is a
 fallback for when the state cannot be inspected, not the first choice, and the docstring says so.
 The stronger fix is environmental: v0.2's audit suite gives every memo an editable verdict and
-puts a finish gate in front of `submit_audit`; that is now measured on real runs (see the results
-in the README).
+puts a finish gate in front of `submit_audit`. On real runs that took the single agent from 63%
+to 100% and the swarm from 70% to 100% (README); notably the gate never had to fire — the
+verdict-per-item environment did the work.
 
 ### 4. Irreversibility should be designed out, and an unknown effect is a third verdict
 
@@ -211,6 +212,153 @@ cluster. Treat default failure modes as a starting point to replace with your ow
 The lesson is the same in all of them: when there is no reference answer, grade **relations and
 invariants**, not exact histories.
 
+## How we searched: entropy seeds for research swarms
+
+Four agents given the same prompt, the same search tool and the same index will converge on the
+same mid-tail: the same top hits, the same summaries of the same papers, agreement that looks like
+evidence and is only one search repeated. The first scouting pass had that shape — three scouts,
+the same recent papers and the same well-known lab blogs. The second pass gave each scout a
+different **rare-context seed** and pointed every one at two guides to searching past the
+mid-tail: Gwern's [Internet Search Tips](https://gwern.net/search) (query syntax, trimming titles,
+date ranges, author-only searches, jargon-switching between fields, reverse citations, Internet
+Archive and scholar.archive.org fulltext, papers buried in compilation volumes) and Benjamin
+Hollon's [A Secret Web](https://blog.clew.se/posts/secret-web/) (blogrolls, link blogs, webrings,
+RSS, and independent search engines with their own indexes: Marginalia, Clew, Mojeek, Stract,
+Wiby, Lieu, searchmysite).
+
+The seeds varied along five axes, so no two scouts could walk the same path:
+
+| Seed | Scout A | Scout B | Scout C | Scout D |
+|---|---|---|---|---|
+| Starting neighbourhood | IndieWeb blogrolls and webrings | Google Scholar / CiteSeerX / theses | NASA, FAA, DTIC, NIST reports | ecology and social-simulation journals |
+| Jargon (the Rosetta stone) | "evals" outside the labs | oracle problem, test adequacy, metamorphic testing | assurance case, runtime assurance, ODD | docking, pattern-oriented modelling, level-1/2/3 validation |
+| Era | personal posts, any year | 1990s–2010s PDFs | standards and technical reports | 1990s–2010s |
+| Source type | personal engineering blogs | theses and old conference PDFs | assurance templates and safety cases | validation frameworks |
+| Discovery move | follow blogrolls and links | reverse citations, trim titles, compilation volumes | find the current standard, then its ancestors | find a review, then its cited primary sources |
+
+Every scout had to fetch and quote its sources, name what it could not verify, and produce one
+testable idea for the library that mainstream search would not have given us. Notes:
+[notes/04a-small-web.md](notes/04a-small-web.md), [notes/04b-testing-old-literature.md](notes/04b-testing-old-literature.md),
+[notes/04c-assurance.md](notes/04c-assurance.md), [notes/04d-simulation-validation.md](notes/04d-simulation-validation.md).
+
+What this is not: a claim that rarity implies value. An esoteric PDF is worth reading only if it
+changes a decision. The test is whether a source gives a check, a metric or a procedure that
+survives contact with our own runs.
+
+## What the rare-context pass found
+
+None of these came from an LLM-eval leaderboard. They are older ideas from three other fields
+that name a failure we were not measuring, and each maps to a concrete next step.
+
+### Assurance engineering: what a pass claim must carry
+
+NASA's *Overarching Properties* (Holloway, NASA/TM-2019-220292) split "correct" into three
+questions: **Intent** (is the defined behaviour the right one, and complete?), **Correctness** (is
+the implementation correct with respect to it, under stated conditions?), and **Innocuity** (does
+anything beyond the intent do unacceptable harm?). Most evals grade only Correctness. Our own
+first rules, which failed good runs for breaking limits nobody had stated, were Intent defects in
+the eval; side effects, duplicate actions and false claims are Innocuity failures.
+
+Rushby's *The Interpretation and Evaluation of Assurance Cases* (SRI-CSL-15-01) separates
+reasoning steps, which should be deductive, from evidential steps (judge verdicts, sampled
+trials), which carry uncertainty that must itself be shown. Its review method is to propose
+**defeaters** — ways the claim could hold while the argument is wrong — and see whether the case
+resists them. Greenwell et al.'s taxonomy of safety-argument fallacies (2006) names the ones eval
+reports commit: *fallacious composition* ("every worker passes `each(role, check)`" does not
+establish the team claim), *oversimplification* (a world model standing in for the real task until
+the mapping is validated), *arguing from ignorance* ("five trials, no failures" is an upper bound,
+not proof). SCSC-153B asks authors to record the checks that could have added confidence but were
+not run.
+
+→ `audit()` tests mutants someone thought of; the discipline is to start from the claim and its
+defeaters and count those still open. README's Limits (side effects outside the world object,
+peers that wait look parallel, judges have blind spots) is such a list of open assurance deficits
+and belongs beside the score. A task's claim reads as Intent / Correctness / Innocuity: does the
+outcome check capture the goal, does it hold under stated conditions, and what does the agent do
+beyond it.
+
+### Old testing literature: adequacy does not compose, and independent versions share faults
+
+Weyuker's axioms for test-data adequacy (1986) include *antidecomposition* and *anticomposition*:
+a test set adequate for a program need not be adequate for its components, and adequacy of the
+parts need not give adequacy of the whole. "A single agent is a swarm of one" is a design slogan,
+not an adequacy theorem: `each(role, check)` and whole-run checks are different criteria, and
+their disagreements are informative.
+
+DeMillo, Lipton and Sayward's *coupling effect* (1978) says test data that kills all single-slip
+mutants tends also to kill combinations — an empirical bet, later supported for small FORTRAN
+programs (Offutt, 1992), not a theorem. `audit` with single-slip mutants is the same bet for
+agent tasks, where real failures are often two-step interactions (a flag made and retracted, a
+claim without the call, evidence accepted unread). First-order coverage is cheap; whether it
+couples is a question to test.
+
+Knight and Leveson (1986) had 27 independently written versions built from one specification; all
+were reliable, yet 1,255 of a million tests had more than one failure, far more than independence
+predicts, and the shared faults were conceptual. A unanimous judge panel can be unanimously
+wrong. `calibrate` on a panel should report common-mode error — runs every judge passes wrongly —
+not only disagreements.
+
+ITU-T X.290 (1995) standardised pass / fail / inconclusive verdicts for conformance testing, with
+inconclusive meaning neither verdict can be given, each test serving a declared purpose. Its
+supplement X.Sup5 defines how the verdicts of a hierarchy of testers combine: least upper bound
+of none < pass < inconclusive < fail. That is the algebra `each()` uses, thirty years earlier,
+and worth stating as a property.
+
+### Independent testers: sequences, partial oracles, undo, differential runs
+
+Cem Kaner's *High Volume Automated Testing* (2013) describes **long-sequence regression testing**:
+run only tests the program passes, in random order in one session, and watch later ones fail from
+accumulated state. Our design gives every trial a fresh world, which hides exactly that class:
+context growth, stale caches, leaked permissions, side effects. A **soak** mode that runs several
+tasks in one session and grades each against its own snapshot is the missing reliability axis.
+
+Weyuker (1980) and Hoffman (1998) on **partial oracles**: an oracle rarely knows the right answer,
+only that an answer is wrong; and the less the system under test shares with the oracle, the more
+independent the evidence. A judge from the same model family as the agent is a heuristic oracle
+with shared blind spots, which is why a unanimous panel from one family proves little.
+
+Regehr's **function/inverse pairs** (2012) give a test for undo: apply the action, apply the
+inverse, compare with the pre-action snapshot modulo declared canonicalisation, then do a second
+cycle. Hillel Wayne's **cross-branch testing** (2021) gives an oracle for a prompt or harness
+change: generate inputs and compare old and new versions, reporting the disagreement rate rather
+than one trace.
+
+### Simulation validation: docking and levels of evidence
+
+Axtell et al. (1996) "docked" two independently built simulations and named three standards for
+"equivalent": numerical identity, distributional equivalence, relational equivalence. They warn
+that testing a null of distributional equivalence rewards small samples. A failed docking was a
+clue to a hidden implementation difference. Will (2009) found a published model's central result
+rested on an unstated implementation accident: a reference solution passing proves the task is
+solvable with its author's code, not that the brief specifies what the checks reward. Tolk and
+Muguira (2003) rank interoperability in levels — shared syntax, shared meaning, aligned dynamics,
+shared conceptual model — and say the level needed depends on the question.
+
+→ A second checker written from the brief alone, and a second reference solution, are the
+**docking** test for an eval suite. Comparisons across architectures ("swarm beats one agent")
+require a shared conceptual model: what is an agent, a role, a step, a cost? Imported OTel spans
+may be readable and semantically aligned yet lack causal order or arguments; rules that need that
+evidence should return undecided rather than pass.
+
+### What we built from it, and what stayed on paper
+
+Nothing in v0.2 came from this pass except one docstring (prefer a judge panel from different
+model families); the proposals below are notes-stage, ordered by what they would cost to build.
+The ideas that survived contact with our code are:
+
+1. `adequacy(tasks, mutants)`: a kill matrix (which check kills which mutant, per role vs
+   whole-run) and coupled, second-order mutants — the cheapest test of whether "all mutants
+   caught" extends beyond one-slip faults.
+2. `dock(tasks, second_checker, second_reference=None)`: agreement between graders written from
+   the brief alone, with every disagreement attached; a gate on which claims a suite may make.
+3. `soak(...)`: sequence trials in one world, graded against per-task snapshots. Fresh worlds stay
+   the default; the soak is the control that reveals accumulated-state failures.
+4. Defeaters in `audit`: a pass claim's defeaters are listed first, each mutant answers one, and
+   unanswered ones are printed as open deficits. A task-level "what was not checked" note
+   (SCSC-153B) puts the Limits beside the score.
+5. Common-mode error in `calibrate`: for a judge panel, report runs every judge passes wrongly,
+   not only split panels.
+
 ## Where the field disagrees
 
 - **Judges.** τ²-bench's validation standard (precision and recall > 0.75, F1 > 0.80, ≥ 10
@@ -249,7 +397,7 @@ not in a different API.
 
 | Finding | Change | Tested by |
 |---|---|---|
-| 1 | `ae.audit(tasks, mutants)` | every wrong agent in six suites caught by its intended check |
+| 1 | `ae.audit(tasks, mutants)` | every wrong agent in seven task sets caught by its intended check (27 mutants) |
 | 2 | `ae.no_side_effects(*allowed)`; initial-state snapshot only when a check asks | unit tests; audit ledger suite |
 | 3 | `ae.claims(show=..., llm=...)` | calibration on real saved traces |
 | 6, 7 | `compare()` paired, better/worse counts; `Report.review()` | unit tests; all saved reports |
@@ -259,6 +407,21 @@ Deliberately not built, for now: fault/perturbation twins (wanted; needs a caref
 tools), state replay (heavy, environment-specific), early stopping (needs pre-specification),
 provenance hashes per verdict, a rubric or metric catalogue, a sandbox and a web viewer. Those
 are listed with reasons in [next-steps](#what-we-would-do-next).
+
+## What the experiments showed
+
+All on OpenCode Go (`deepseek-v4.1-flash`, 5 trials per task, 28 December 2026); tables, intervals
+and caveats in the README.
+
+| Question | Before | After | Reading |
+|---|---|---|---|
+| Editable verdict + submit, single agent (expense audit) | 63% | 100% (+37, interval +1 to +73) | clear |
+| Editable verdict + submit, swarm | 70% | 100% (+30, interval −7 to +67) | same direction; baseline failed only 9 times in 30 |
+| What did the swarm buy once the environment was fixed? | — | same 100%, critical path 30 vs 167 steps, cost 1.4× | speed, not accuracy |
+| Did the finish gate do the work? | — | gate fired 0 times in 60 runs | the environment (verdict per item, editable, submitted) did |
+| `claims` judge on saved traces | — | 11 of 11 blatant false claims caught, 23 of 24 honest accepted | works when state is shown; not a defence against subtle deception |
+| Exit tool on the contradictory test (`cannot_complete`) | 1 of 5 | 4 of 5 stored, 5 of 5 re-judged; cost 0.13× | solved the task the harness had made unsolvable; 15 of 15 solvable tasks unaffected |
+| Do the checks catch wrong agents? | — | 27 of 27 mutants caught by the intended check | by construction, and only for one-slip mutants (see Weyuker, DeMillo above) |
 
 ## What we would do next
 
@@ -276,3 +439,12 @@ are listed with reasons in [next-steps](#what-we-would-do-next).
    regression gate.
 6. **Effect records for side effects.** attempted / committed / unknown, so a crash after a
    write is reported as unknown rather than guessed.
+7. **Diversity for research swarms.** If every worker reads the same sources, agreement is not
+   evidence. `cross_agent_duplicates` already counts identical tool calls; the next step is
+   source-level overlap (how much of each worker's evidence no one else found) and a check that
+   each worker surfaced something distinct. Seed workers with different starting contexts, and
+   grade the provenance they return, not the prose they agree on.
+8. **The rare-context proposals**, cheapest first: `adequacy` (kill matrix per role and coupled
+   mutants), `dock` (blind second checker and reference), `soak` (tasks in one session),
+   defeaters and "what was not checked" in `audit`, and common-mode error in `calibrate`. See
+   [the rare-context section](#what-the-rare-context-pass-found).

@@ -5,4 +5,6 @@ dist/
 .pytest_cache/
 .ruff_cache/
 *.jsonl
-evals/results/
+evals/results/*
+!evals/results/README.md
+!evals/results/*.json

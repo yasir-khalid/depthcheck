@@ -295,7 +295,7 @@ def tasks(llm=None, exit: bool = False):
             outcome=outcome,
             rules=rules,
             milestones=[changed_the_report],
-            budget=ae.Budget(seconds=1200, steps=80),
+            budget=ae.Budget(seconds=600, steps=80),  # 10 min: ample for a 3-line query, and stops 20-min thinking loops
             solution=reference,
         )
 
