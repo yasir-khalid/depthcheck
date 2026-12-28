@@ -6,13 +6,18 @@ Traces land in evals/results/<system>.jsonl.
 import argparse
 import asyncio
 import time
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import agenticevals as ae
 from evals import audit, coder, desk, incident, team
 from evals.harness import MODEL, providers
 
 RESULTS = Path(__file__).parent / "results"
+# The careful prompt was written after reading failures on the usual piles, so it is also tested on
+# piles that nobody had looked at.
+fresh_piles = SimpleNamespace(tasks=partial(audit.tasks, sizes=(30, 50, 70, 100, 140)))
 SYSTEMS = {
     "desk": (desk.agent, desk),
     "team": (team.agent, team),
@@ -21,6 +26,8 @@ SYSTEMS = {
     "audit-swarm": (audit.swarm, audit),
     "audit-careful-single": (audit.careful_single, audit),
     "audit-careful-swarm": (audit.careful_swarm, audit),
+    "fresh-swarm": (audit.swarm, fresh_piles),
+    "fresh-careful-swarm": (audit.careful_swarm, fresh_piles),
     "coder": (coder.agent, coder),
 }
 
@@ -29,6 +36,7 @@ COMPARE = [
     ("audit-swarm", "audit-careful-swarm"),
     ("audit-single", "audit-careful-single"),
     ("audit-careful-single", "audit-careful-swarm"),
+    ("fresh-swarm", "fresh-careful-swarm"),
 ]
 
 
