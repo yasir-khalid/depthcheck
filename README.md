@@ -141,6 +141,25 @@ report.save("runs.jsonl")
 
 A run that ended in an outage (lost connection, rate limit, server error) is *invalid* and left out, unless the agent had already broken a `never` or `requires` rule. Pass `infra=` to decide what counts as an outage.
 
+## Cookbook: one runnable example per kind of agent
+
+[`cookbook/`](cookbook/README.md) has eight files, each runs offline in a few seconds, and each is
+tested in CI. They grow from the simplest agent to the most complex without changing the API:
+
+| File | Agent | What it demonstrates |
+|---|---|---|
+| [`01_single_call.py`](cookbook/01_single_call.py) | One model call | `outcome` on `run.output`, `trials`, `pass_any` vs `pass_all`, a `judge` for free text |
+| [`02_tool_agent.py`](cookbook/02_tool_agent.py) | Tool-calling agent | `requires`, `never`, `no_side_effects`, `noop_ok`, mutants caught |
+| [`03_agent_team.py`](cookbook/03_agent_team.py) | Lead + researchers | `each("researcher", check)`, `at_least`, a cross-agent rule, milestones |
+| [`04_orchestration.py`](cookbook/04_orchestration.py) | Triage lead + desks | Checks on the lead's briefs, handoff order across agents, `within` |
+| [`05_swarm.py`](cookbook/05_swarm.py) | Six workers vs one agent | `critical_steps`, `compare(single, swarm)`, a guessing swarm caught |
+| [`06_long_running.py`](cookbook/06_long_running.py) | Overnight casework | `Budget`, `no_side_effects`, `never`, a claims-style reply check, `diagnose` |
+| [`07_multi_turn_user.py`](cookbook/07_multi_turn_user.py) | Chat + simulated user | State across turns, turn-count milestones |
+| [`08_judges.py`](cookbook/08_judges.py) | Judged free text | `judge(show=...)`, `calibrate` on labelled runs, a panel, `claims` |
+
+Each starts from a world, shows `validate` and `audit` passing, then evaluates a careful agent and
+the realistic wrong ones. The [cookbook README](cookbook/README.md) says what to copy at each level.
+
 ## Live suites
 
 `evals/` holds five suites, one per level, that run real agents. They use [OpenRouter](https://openrouter.ai) by default, or OpenCode Go's `deepseek-v4.1-flash` with `EVAL_BACKEND=opencode` (which reads the local OpenCode credential; see `evals/opencode_go.py`):

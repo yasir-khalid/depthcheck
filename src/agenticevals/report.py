@@ -159,8 +159,14 @@ class Report:
             out.append(f"! {n} reached the goal but broke a rule")
         if n := self.count("invalid"):
             out.append(f"! {n} invalid, left out: the harness failed, not the agent")
-        if n := sum(r.status in ("pass", "unknown") and not r.trace.spans for r in self.runs):
-            out.append(f"! {n} recorded no steps, so rules had nothing to look at")
+        # Only worth saying when the task had rules: a single model call has no steps to record.
+        no_steps = sum(
+            1
+            for r in self.runs
+            if r.status in ("pass", "unknown") and not r.trace.spans and r.rules
+        )
+        if no_steps:
+            out.append(f"! {no_steps} recorded no steps, so rules had nothing to look at")
         why = defaultdict(list)
         for r in self.runs:
             for problem, detail in r.problems.items():

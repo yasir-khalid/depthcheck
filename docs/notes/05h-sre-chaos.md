@@ -1,0 +1,29 @@
+## Search path
+
+Read [Gwern's Internet Search Tips](https://gwern.net/search) and [A Secret Web](https://blog.clew.se/posts/secret-web/); direct fetches did most of the work. Queries used SRE jargon rather than eval vocabulary: "canarying releases", "before/after evaluation", "error budget policy", "order of fault", "Wheel of Misfortune", "GameDay", "traffic teeing", "blast radius". Fetched the SRE Book chapters 15, 17 and 33, Workbook chapters 16, Appendix B and Appendix C, the arXiv PDF of Basiri et al., and principlesofchaos.org. The ACM Queue DiRT article returned a Cloudflare block. Grepped the prior scouts' cache in `/tmp/opencode`: no SRE material beyond passing hits. The productive move was reading the canary and testing chapters together; they supply mechanics the earlier "faulted twins" proposal lacks.
+
+## Sources
+
+**Ali Basiri et al., "Chaos Engineering", IEEE Software 33(3), 2016** — <https://arxiv.org/abs/1702.05843>. Four principles: steady-state hypothesis, real-world variation, production experiments, continuous automation. Experiments use control and treatment groups: "We identify a small percentage of Netflix users that will be involved in this experiment. We divide up the users into two groups, the control group and the experimental group." Fine-grained metrics may end an experiment before the user-visible metric moves.
+
+**Alec Warner and Štěpán Davidovič, "Canarying Releases", Google SRE Workbook ch. 16, 2018** — <https://sre.google/workbook/canarying-releases/>. Canarying is a time-limited A/B test of a candidate against a concurrent control. Before/after comparison is confounded by time, and: "Testing with synthetic load does a good job of maximizing code coverage, but doesn’t provide good state coverage." Shared failure domains let a bad canary damage its own control.
+
+**Alex Perry and Max Luebbe, "Testing for Reliability", Google SRE Book ch. 17, 2017** — <https://sre.google/sre-book/testing-reliability/>. Introduces fault *order*: order-1 bugs scale with traffic; higher-order bugs need a preceding sequence. "This strategy doesn’t work for higher-order bugs; a request that repeatedly fails if all the preceding requests are attempted in order will suddenly pass if some requests are omitted."
+
+**Steven Thurgood, "Example Error Budget Policy", Google SRE Workbook app. B, 2018** — <https://sre.google/workbook/error-budget-policy/>. An error budget is 1−SLO over a rolling window, with pre-agreed consequences: "If a single incident consumes more than 20% of error budget over four weeks, then the team must conduct a postmortem." It separates causes that must from causes that may trigger reliability work, and treats the budget as permission to prioritise reliability, not punishment.
+
+## What it changes for agenticevals
+
+**(a) Simple agents.** Add a release gate, not only `compare()`: run control and candidate interleaved on the same tasks, randomising trial order, in isolated fresh worlds. Stage it: first a small canary on low-noise, user-visible signals (rule breaks, `invalid`, budget overrun), then expand to more tasks and judged outcomes. Steps and tokens are early-abort signals, not the verdict. An SRE error budget is not `Budget` (a per-run cap): define an SLO (e.g. 99% of trials outcome-pass and rule-clean over a rolling 50-trial window) and report burn by task and failure class. For simple, order-1 agents, fresh-world interleaved trials plus this budget suffice.
+
+**(b) Complex agents.** Independent fresh trials under-sample order-≥2 faults: `pass_all(k)` can be perfect while a long session accumulates stale memory, leaked permissions, contaminated caches or drifted plans. Report a fault-order split: failures reproduced in fresh worlds versus failures seen only after a preceding sequence. Multi-agent canaries need treatment/control isolation: parallel workers sharing one world, tool quota, store or judge are a shared failure domain, so canary errors leak into control and relative `compare()` hides them; isolate worlds and check absolute thresholds too. Log fault *activation* (did the injected error reach the agent?) or a failed injection looks like a pass. Do not let `infra=` excuse planned injected faults or rate limits a resilience SLO promises to absorb; reserve `invalid` for ambient harness outages. A 20%-of-budget failure class should trigger a reviewed postmortem with a tracked action, not just a diagnosis lead. `diagnose()`, `review()` and `transitions()` are raw material, not closure.
+
+## One testable idea
+
+**Interleaved chaos gate with fault-order soak.** An `ae.chaos_gate(old, new, tasks)` helper: two arms (control, canary), same task IDs, seeded trial order, separate fresh worlds; a seeded fault plan injects rate-limit, stale read, timeout-after-commit and malformed tool result, logging an activation event and whether the run aborted early on a fine-grained rule (e.g. retry storm, duplicate write). Report per-arm outcome, rule breaks, injected-fault pass rate, unrecovered side effects, steps-to-restore (MTTR) and activation rate. Then take tasks both arms pass fresh and run them in random orders in one shared world for 10 sequences, classifying new failures as order 1 or ≥2 and shrinking to a minimal prefix. Test offline with deterministic scripted agents, a fake clock and fake tools, no API calls. Mutants: retry-safe agent, double-charging agent, slow-leak agent (fails only after three shared-world calls), fault-ignoring agent. Assert the fresh-world suite passes the leak mutant, soak catches it, and `chaos_gate` counts injected-fault failures instead of marking them invalid.
+
+## Not verified
+
+- The ACM Queue DiRT article was blocked by Cloudflare; DiRT/GameDay details come from search snippets only and are not used above.
+- The fault-order formula in the PDF text extraction is garbled; only the qualitative order-1/2/3 claim is used.
+- No code was run; the `chaos_gate` design is untested against the library.

@@ -65,3 +65,18 @@ First public release: outcome-first evals for agents that find their own way.
 - Five live suites on OpenRouter (refund desk, research team, incident response, expense audit,
   SQL repairs), a judge-calibration script and an offline example.
 - Docs: `README.md`, `docs/research.md`, `docs/failure-patterns.md`, README diagrams.
+
+## v0.3.0 — 28 December 2026
+
+A wider literature pass (33 rare-context seeds, notes 05a–05l and 06a–06ag) and a cookbook.
+
+### Added
+
+- `cookbook/`: eight offline, CI-tested examples, one per kind of agent — single model call, tool-calling agent, multi-agent team, orchestrator, swarm vs one agent, long-running autonomous agent, chat with a simulated user, judges and calibration. `cookbook/README.md` says what to copy at each level.
+- `tests/test_cookbook.py`: runs every cookbook as a script and checks its lesson appears.
+- `docs/notes/05*.md` and `docs/notes/06*.md`: scout notes on small-web testing practice, behavioural tests (CheckList), dialogue evaluation, ensemble diversity, MAS testbeds, variance components, HPC/MLPerf benchmarking, SRE/chaos, reliability demonstration, HAZOP/STPA, Goodhart, human factors, metrology, psychometrics, formal monitors, contest design, EVT, epidemiology, experimental design, metascience, missing data, judges, open-ended work, cost, decision theory, systems safety, venue criteria, generalisation, sim-to-real, adversarial agents, world models, reproducibility, contamination.
+- `docs/synthesis.md`: "Does it cover the simplest and the most complex agents?" — coverage assessment and the missing validity/measurement layer.
+
+### Fixed
+
+- `Report.__str__` no longer prints "recorded no steps, so rules had nothing to look at" for tasks without rules (e.g. single model calls).

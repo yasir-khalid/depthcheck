@@ -359,6 +359,126 @@ The ideas that survived contact with our code are:
 5. Common-mode error in `calibrate`: for a judge panel, report runs every judge passes wrongly,
    not only split panels.
 
+## Does it cover the simplest and the most complex agents?
+
+A second, wider scouting pass (notes 05a–05l and 06a–06ag, one rare-context seed per scout) asked this directly.
+The answer separates what the library *is* from what a team *does around it*.
+
+### Simplest agents: covered, with thin spots the notes name
+
+Covered outright: a one-call agent is a `Task` whose check reads `run.output` (Cookbook 1); a
+tool-calling agent adds world state, rules and `no_side_effects` (Cookbook 2); a single agent is a
+swarm of one, so every metric works. The scouting notes agree that nothing is missing for the
+simple case *as a pass/fail grader*.
+
+What the simple case does not yet have, and how much it matters:
+
+- **Invariance and directional tests** (CheckList, note 05a): a verdict should survive a paraphrase
+  and flip when a decisive fact flips. Today `trials` measures flakiness, not sensitivity to a
+  controlled change. This is the most practical missing piece for simple agents, and the cheapest.
+- **Chance-corrected success and a repair tax** (PARADISE, note 05c): for chat-shaped tasks
+  where answers are slot values, raw pass rate conflates luck with skill, and re-asked questions
+  look free. Report-level additions, never pass rules.
+- **A reliability certificate** (note 05i): zero failures in n runs only shows R = (1 − C)^(1/n);
+  `pass_all(5) = 1.0` can hide 5% session reliability. The report says `all 5`; it should say what
+  that does and does not demonstrate.
+- **Release-gating discipline** (notes 05g, 05h): a pilot-then-allocate design, a dev/test split
+  (prompt edits after seeing results are development), and an interleaved chaos gate. None of that
+  is missing capability; it is missing process, and lives outside a library call.
+
+### Most complex agents: the primitives reach, the evidence and the statistics do not automatically
+
+Covered outright: teams (`each`, `at_least`, briefs as inputs, answers as outputs), orchestrators
+(checks on the lead's own steps and messages), swarms (`critical_steps`, duplicate metrics,
+`compare` against one agent), long-running agents (`Budget`, `no_side_effects`, `claims`,
+`diagnose`). Cookbooks 3–8 show each on runnable scripted systems and show deliberately wrong
+versions being caught. `each` is sound for the common case where roles are stable; the 1980s–2000s
+multi-agent literature (note 05e) names the case it cannot express — roles created per task,
+mid-run role changes, newcomers — and `ae.each` is a static pattern match.
+
+### What the wider scouting pass found: validity, measurement, safety and evidence
+
+The seeds outside LLM evaluation (notes 06a–06ag) mostly agree on one thing: `agenticevals` is a
+good *grader of runs* and not yet an *evaluation study*. The missing layer is a defensible claim
+around the score. The clearest points, each stated with what it would change:
+
+- **Validity is a claim about a capability, not a property of a suite** (06a, 06h). "Pass rate 80%"
+  without the unit (model × scaffold × prompts × budget), the intended use, and the threats does
+  not say what was measured. A team's score is a property of its configuration; `each()` role
+  rates can be lifted by a lead writing easy briefs (06b). Reports should name the configuration
+  and the validity argument.
+- **A score is reproducible in three senses** (06af): *rerunnable* (metadata recorded: model
+  snapshot, decoding, prompt/tool hashes, harness version, seeds), *regradeable* (world digest and
+  check hash stored), *replayable* (recorded model responses replay with zero live calls).
+  `Report.save` currently stores none of the first. A recorded-cassette mode would turn prompt
+  edits into free offline regressions, for simple and complex agents alike.
+- **`calibrate` is missing the diagnostic-accuracy table** (06f, 06b): a 2×2 with an undecided
+  row, n, intervals, prevalence, and PPV/NPV at the deployment failure rate. "11 of 11 caught"
+  has a Wilson lower bound of 74%, and at a 5% failure rate a "fail" flag's PPV is about 56%. κ
+  collapses at our 95–100% pass rates while prevalence-robust agreement (Gwet's AC1) stays high
+  (06b). Report prevalence, TPR, TNR and AC1 together, never raw agreement alone.
+- **Judge verdicts are measurements with separable bias** (06j): fresh context for every judge
+  call (no prior scores or attempt numbers), swap candidate order and report the flip rate,
+  spend human review where swapped/repeated verdicts disagree, and audit the human labels for
+  a preference for longer or prettier answers.
+- **A score of 5 trials is not a reliability certificate** (05i): zero failures in n runs shows
+  R = (1 − C)^(1/n) — 5 clean trials claim 54.9% at 95% confidence, 30 claim 90.5%. Print the bound.
+- **Never average a catastrophe into a pass rate** (06e): declare harm classes and amounts per
+  task; report catastrophic runs with a one-sided upper bound, the harm curve S(x), and survival
+  by exposure (hazard per 100 steps). Below roughly 1/n, a failure target cannot be measured and
+  has to be argued from architecture and hazard analysis.
+- **Pre-registration and multiplicity** (06aa, 06h): agent evals have a combinatorial multiverse
+  (prompts × scaffolds × topology × retries × parsing × metric). Pre-register the primary contrast
+  and label the rest exploratory; patching a prompt and rerunning the same tasks is test-set reuse.
+- **Fault and attack twins**: CheckList-style invariance and directional tests for simple agents
+  (05a); attack twins for tool-calling agents with a 2×2 utility × security verdict, never one
+  scalar attack-success rate (06ad — low ASR mostly reflects ignored injections, and the same
+  payload in a tool description instead of a tool output flipped 44.9% of model rankings).
+- **Hazard enumeration** (05j): NUREG/CR-6430 and STPA give structured grids (unsafe control
+  actions, "within range but wrong", "continues after termination") that make the omitted mutants
+  visible; `audit` catches the mutants you thought of, not the hazards you missed.
+- **Missing verdicts have opposite rules in the two places they occur** (06i, 06g): `unknown` is scored as not-passing, `invalid` is dropped; both hide information unless the bounds are printed. Beside every pass rate, print coverage and the assumption-free bounds `[passes/N, (passes + undecided)/N]`, and compare on a common support.
+- **The rich report is an attack surface** (06d): many feedback coordinates (outcomes, rules, roles, cost, tokens) let a determined submitter select and resubmit until a false leader appears; separate a rich debug mode on dev tasks from a lean ranking mode on fresh tasks, record variants tried, and report win/tie/loss rather than counting ties as half a win.
+- **A gate is a two-risk decision** (06x): an eval that only prints a pass rate prices neither error — α (blocking a good release) nor β (shipping a bad one). State the decision and its costs; a Wald sequential probability ratio test or a decision curve at the harm ratio (cost of a bad ship over cost of a blocked one) tells you whether the gate is worth having at all. Western Electric-style control rules buy sensitivity by multiplying false alarms: check the cost across a dashboard of agents, not one chart.
+- **Normal accidents and drift** (06y): systems with tight coupling and interactive complexity fail in ways no component check foresees (Perrow), and organisations drift into failure one local adaptation at a time (Dekker). For a swarm or team, the evaluation question is not only "did each agent stay within its rules" but "what happens when two locally correct choices interact" — which is what interaction-level checks, soak sequences and fault twins are for.
+- **Evidence grading and the venue bar** (06z): a benchmark paper is judged by its explicit evaluative claim (construct, scope, assumptions, limits) and by a human-adjudicated audit of its evaluator; agenticevals has neither a claim card nor a human audit, and its own tasks and answers are public.
+- **World models belong in behaviour, not quizzes** (06ae): keep pass/fail on the world; where an
+  agent may abstain or state confidence, report selective risk and coverage rather than
+  expected calibration error alone.
+
+- **Dropping invalid runs is censoring, not deletion** (06g): if outages are more likely for weak agents, a pass rate over valid runs alone is biased upward. Print the bounds `[S/N, (S+M)/N]` beside the interval (S passed, M invalid, N all trials), and interleave arms within tasks rather than running one batch per arm. Repeated looks at the data inflate false positives (five unplanned 95% looks give about 14%).
+- **Open-ended work is graded by a blinded, relative panel** (06k): usefulness by a world check, novelty or quality by several independent judges in different random orders, `undecided` when agreement (ICC) is below 0.70. Humans agree little on creative work (α ≈ .07) while LLM judges agree with each other (α ≈ .55) yet track human consensus only weakly (ρ ≈ .31): same-model panels are pseudo-replication.
+
+What the notes say is still missing for the complex case, in rough order of severity:
+
+1. **Evidence the world-level checks cannot see.** Two-step interaction failures, silent evidence
+   corruption in handoffs, and unverifiable side effects (notes 03, 04b, 06c). `audit` proves the
+   checks catch the mutants someone thought of; it does not show the checks cover the claim
+   (Weyuker's axioms; assurance-case defeaters).
+2. **The statistics of systems and scaffolds, not just tasks.** Generalisability theory on ~30,000
+   agent rollouts (note 05f) finds fixed-system reliability high (0.93–0.99) but reliability across
+   scaffolds only 0.15–0.84. Our clustered interval and paired `compare` answer a fixed-system
+   question; they do not tell you whether the next budget should buy tasks, trials, roles, or a
+   different scaffold. The variance split is computable from `Report` and not yet printed.
+3. **Sequence and accumulated state.** Fresh-world trials miss order-≥2 faults and leaks across a
+   session (notes 05a, 05h). `Budget` is a per-run cap; there is no soak mode and no shared-world
+   sequence.
+4. **Credit and coordination.** Who deserves the credit in a team (Shapley-style, note 06s), whether
+   a handoff lost information (note 03), and whether subagents were worth their cost are all
+   answerable from traces but need report-level helpers.
+5. **Common-mode error and judge independence.** A unanimous panel can be unanimously wrong
+   (Knight & Leveson, note 04b); `calibrate` on a panel should report runs every judge passes wrongly.
+6. **Replay and causal attribution** remain leads only: `diagnose` is a first-failing-step
+   heuristic, not an intervention (notes 02, 04b).
+
+So: the framework's *surface* covers both ends. At the simple end it lacks behavioural twin tests
+and chance-corrected metrics; at the complex end it lacks the evidence checks that make a score
+mean what it claims, the variance split that says where the next run should go, and a mode for
+failures that only exist across a sequence. The second pass also warns that most agent evals are
+under-powered for the claims they imply (Page's four conditions for collective intelligence; 4–8
+tasks cannot show that a swarm beats one agent). The cookbooks make the level-specific recipes
+concrete; the next steps list is ordered by those gaps.
+
 ## Where the field disagrees
 
 - **Judges.** τ²-bench's validation standard (precision and recall > 0.75, F1 > 0.80, ≥ 10
@@ -444,7 +564,8 @@ and caveats in the README.
    source-level overlap (how much of each worker's evidence no one else found) and a check that
    each worker surfaced something distinct. Seed workers with different starting contexts, and
    grade the provenance they return, not the prose they agree on.
-8. **The rare-context proposals**, cheapest first: `adequacy` (kill matrix per role and coupled
+8. **A validity and measurement layer** from the wider pass: `Report` printing the diagnostic 2×2 (with undecided row, intervals, PPV at deployment prevalence), the reliability bound for zero-failure runs, invalid-run bounds `[S/N, (S+M)/N]`, a harm profile for declared catastrophes, a variance split (`Report.variance()`), a `Plan`/`precheck` with hashes and exposure counts, and trace metadata (runner/regrade/replay levels). None changes the grading API; all change what a score is allowed to claim.
+9. **The rare-context proposals**, cheapest first: `adequacy` (kill matrix per role and coupled
    mutants), `dock` (blind second checker and reference), `soak` (tasks in one session),
    defeaters and "what was not checked" in `audit`, and common-mode error in `calibrate`. See
    [the rare-context section](#what-the-rare-context-pass-found).
