@@ -137,6 +137,32 @@ report.save("runs.jsonl")
 
 A run that ended in an outage (lost connection, rate limit, server error) is *invalid* and left out, unless the agent had already broken a `never` or `requires` rule. Pass `infra=` to decide what counts as an outage.
 
+## Live suites
+
+`evals/` holds five suites, one per level, that run real agents on [OpenRouter](https://openrouter.ai):
+
+```bash
+export OPENROUTER_API_KEY=...
+uv run python -m evals.run desk --trials 5   # or team, incident, audit-single, audit-swarm, coder; none for all
+uv run python -m evals.judges                # test the judges on doctored traces
+```
+
+Results with DeepSeek V4.1 Flash as both agent and judge, 5 trials per task, 28 December 2026:
+
+| Suite | Level | Runs | Passed | 95% interval | Cost per run |
+|---|---|---|---|---|---|
+| Refund desk | Tool-calling agent | 40 | 95% | 80 to 99% | $0.0003 |
+| Research team | Multi-agent | 20 | 100% | 51 to 100% | $0.0016 |
+| Incident response | Orchestration | 20 | 95% | 59 to 100% | $0.0126 |
+| Expense audit, one agent | Baseline | 30 | 77% | 41 to 94% | $0.0050 |
+| Expense audit, swarm | Swarm | 30 | 57% | 31 to 79% | $0.0058 |
+| Expense audit, swarm, fixed prompt | Swarm | 30 | 97% | 76 to 100% | $0.0057 |
+| SQL repairs | Autonomous | 20 | 70% | 27 to 94% | $0.0148 |
+
+All 57 violations the first swarm missed were named in an auditor's report. The auditor had written "Flagged: 45, 47" and never called the `flag` tool. A check on what agents *say* passes those runs; a check on the world does not. Three sentences added to the prompt ended it, here and on memo piles the prompt was not written against (60% to 92%, though five tasks are too few to call that second result clear).
+
+The tasks are small and few, so read these as a test of the library, not as a ranking of the model.
+
 ## Recording
 
 - **Your own code:** `@ae.agent`, `@ae.tool`, `ae.send(to, content)` for peer messages, and `with ae.span("llm", model, prompt) as s:` around model calls (set `s.output`, `s.tokens_in`, `s.tokens_out`, `s.cost`). Outside an eval they do nothing.
