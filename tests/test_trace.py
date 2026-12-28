@@ -331,3 +331,150 @@ def test_work_that_refuses_to_stop_fails_the_run(monkeypatch):
         await asyncio.sleep(0)
 
     assert "would not stop" in asyncio.run(record(a)).error
+
+
+# --- OpenTelemetry: normalising import from other conventions, and export ---------------------
+
+
+def _otlp(rows):
+    return {"resourceSpans": [{"scopeSpans": [{"spans": rows}]}]}
+
+
+def _span(span_id, name, start, end, attrs, parent="", **extra):
+    def value(v):
+        return {"intValue": str(v)} if isinstance(v, int) else {"stringValue": str(v)}
+
+    row = {
+        "spanId": span_id, "parentSpanId": parent, "name": name,
+        "startTimeUnixNano": str(start), "endTimeUnixNano": str(end),
+        "attributes": [{"key": k, "value": value(v)} for k, v in attrs.items()],
+    } | extra  # fmt: skip
+    return row
+
+
+def test_from_otel_understands_openinference_and_wrapped_tool_results():
+    agent = _span("a", "agent run", 0, 10, {"openinference.span.kind": "AGENT"}, parent="")
+    tool = _span("b", "lookup", 1, 2, {"gen_ai.tool.name": "lookup"}, parent="a")
+    tool["attributes"] = [
+        {"key": "gen_ai.tool.name", "value": {"stringValue": "lookup"}},
+        {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": '{"id": 7}'}},
+        {"key": "gen_ai.tool.call.result", "value": {"stringValue": '{"value": "found it"}'}},
+        {"key": "error.type", "value": {"stringValue": "mcp.isError"}},
+    ]  # a wrapped semconv tool result, no operation name, and an error.type
+    llm = _span(
+        "c", "chat gpt-x", 3, 4,
+        {"gen_ai.operation.name": "chat", "gen_ai.usage.input_tokens": 10,
+         "gen_ai.usage.output_tokens": 5}, parent="a",
+    )  # fmt: skip
+    t = Trace.from_otel(_otlp([agent, tool, llm]))
+    agent_span, tool_span, llm_span = t.spans
+    assert (agent_span.kind, agent_span.name) == ("agent", "agent run")
+    assert (tool_span.kind, tool_span.name) == ("tool", "lookup")
+    assert (tool_span.input, tool_span.output) == ({"id": 7}, "found it")
+    assert "mcp.isError" in tool_span.error
+    # the chat span keeps its tokens, is owned by the agent; the agent's own totals are not here
+    assert t.of("llm")[0].tokens_out == 5 and t.owner(llm_span).id == agent_span.id
+    assert t.metrics()["tokens"] == 15
+
+
+def test_from_otel_keeps_agent_usage_out_of_the_total_and_reads_exception_events():
+    rows = [
+        _span(
+            "a",
+            "invoke_agent lead",
+            0,
+            10,
+            {
+                "gen_ai.operation.name": "invoke_agent",
+                "gen_ai.usage.input_tokens": 10,
+                "gen_ai.usage.output_tokens": 5,
+            },
+            parent="",
+        ),  # fmt: skip
+        _span(
+            "c",
+            "chat m",
+            3,
+            4,
+            {
+                "gen_ai.operation.name": "chat",
+                "gen_ai.usage.input_tokens": 10,
+                "gen_ai.usage.output_tokens": 5,
+            },
+            parent="a",  # fmt: skip
+            events=[
+                {
+                    "name": "exception",
+                    "attributes": [
+                        {"key": "exception.type", "value": {"stringValue": "TimeoutError"}},
+                        {"key": "exception.message", "value": {"stringValue": "slow"}},
+                    ],
+                }
+            ],
+        ),  # fmt: skip
+    ]
+    t = Trace.from_otel(_otlp(rows))
+    agent, llm = t.spans
+    assert t.metrics()["tokens"] == 15  # the agent's repeated totals are not added again
+    assert agent.name == "lead" and "TimeoutError" in llm.error and "slow" in llm.error
+
+
+def test_to_otel_round_trips_and_speaks_the_genai_conventions():
+    spans = [
+        Span("agent", "lead", {"goal": "g"}, "done", id="s1", start=0.0, end=3.0),
+        Span(
+            "tool", "lookup", {"id": 7}, {"found": True}, id="s2", parent="s1", start=0.5, end=1.0
+        ),
+        Span(
+            "llm",
+            "model-x",
+            [{"role": "user", "content": "hi"}],
+            {"text": "ok"},
+            id="s3",
+            parent="s1",
+            start=1.5,
+            end=2.5,
+            tokens_in=12,
+            tokens_out=4,
+            cost=0.01,
+        ),  # fmt: skip
+        Span("message", "worker", "ping", None, id="s4", parent="s1", start=2.0, end=2.1),
+        Span(
+            "tool",
+            "pay",
+            {"id": 1},
+            None,
+            id="s5",
+            parent="s1",
+            start=2.2,
+            end=2.3,
+            error="declined",
+        ),
+    ]
+    t = Trace(spans)
+    otlp = json.loads(json.dumps(t.to_otel()))
+    rows = otlp["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    by_name = {r["name"]: r for r in rows}
+    assert by_name["invoke_agent lead"]["attributes"][1]["value"][
+        "stringValue"
+    ] == "invoke_agent" or any(
+        a["key"] == "gen_ai.operation.name" and a["value"]["stringValue"] == "invoke_agent"
+        for a in by_name["invoke_agent lead"]["attributes"]
+    )
+    assert any(
+        a["key"] == "gen_ai.tool.call.arguments" and a["value"]["stringValue"] == '{"id": 7}'
+        for a in by_name["execute_tool lookup"]["attributes"]
+    )
+    assert by_name["execute_tool pay"]["status"]["code"] == 2
+    back = Trace.from_otel(otlp)
+    assert [(s.kind, s.name) for s in back.spans] == [(s.kind, s.name) for s in t.spans]
+    lookup_f, lookup_b = t.of("tool")[0], back.of("tool")[0]
+    assert (lookup_b.input, lookup_b.output, lookup_b.parent) == (
+        lookup_f.input,
+        lookup_f.output,
+        "s1",
+    )
+    # the llm span keeps tokens; the agent span is not counted twice
+    assert back.metrics()["tokens"] == 16 and back.of("llm")[0].tokens_in == 12
+    assert "declined" in back.of("tool")[1].error
+    assert by_name["worker"]["name"] == "worker" and back.of("message")

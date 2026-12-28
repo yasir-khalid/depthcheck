@@ -85,3 +85,34 @@ A wider literature pass (33 rare-context seeds, notes 05a–05l and 06a–06ag) 
 
 - The remaining 11 scouts' notes (`06l`–`06v`: safety-evaluation and system-card practice, simulated worlds, failure taxonomies, human–AI interaction, verifiers and reward models, SWE-bench test quality, EU AI Act conformity, team credit attribution, long-horizon context, annotation noise, property-based testing) complete the 33-seed literature pass.
 - `docs/synthesis.md` gains their findings, including two confirmed oracle gaps in our own coder suite (a solution without `ORDER BY` and one rounding to one decimal both pass the hidden data today) and the "variance, validity and evidence" layer the framework still lacks.
+
+## v0.4.0 — 29 December 2026
+
+After reading 20 evaluation and tracing libraries (notes `07a`–`07k`, full comparison in
+`docs/comparison.md`), borrowing what they do better and refusing the rest.
+
+### Added
+
+- `ae.Faults(rate, tools, effects, seed)` and `Task(faults=...)`: fault twins. Deterministic
+  timeouts, errors and truncated results are injected into matching `@tool` calls; the fault
+  appears in the trace as a tool error and a trial that dies from one fails (never `invalid`).
+  `validate` and `audit` ignore faults.
+- Judge `search` action (`query`) for large traces; pass *and* fail verdicts are now blocked on a
+  truncated outline until a span is opened.
+- `ae.cassette(path, llm=None)`: record judge replies to JSONL keyed by a hash of system prompt,
+  request and schema (random evidence-tag ids canonicalised); replay offline, raise on a miss.
+- `Calibration` as a diagnostic test: `tp/fn/tn/fp`, `precision`, `f1`, `kappa`, `ac1`,
+  `ppv(prevalence)`, `table()`, `n`, and an `ok` gate (`problems` lists what fails).
+- `Comparison.improved` / `.regressed`: per-task lists from paired `compare()`.
+- `Trace.from_otel` now understands OpenInference/Phoenix and Langfuse spans, operation-less tool
+  spans, wrapped tool results (`{"value": ...}` / `{"parts": [...]}`), `error.type` and exception
+  events, and counts usage on model spans only.
+- `Trace.to_otel()`: OTLP-JSON export in the GenAI conventions, round-tripping with `from_otel`.
+
+### Docs
+
+- `docs/comparison.md`: head-to-head with DeepEval, Ragas, agentevals, LangSmith, Inspect,
+  autoevals, pydantic_evals, promptfoo, openai/evals, Phoenix, TruLens, Langfuse, Opik, MLflow,
+  Strands Evals, τ²-bench, Harbor, lm-eval and the OTel GenAI conventions; what was borrowed,
+  refused, and where each is better.
+- `docs/notes/07a`–`07k`: source-level notes from 11 scouts who read the repos.

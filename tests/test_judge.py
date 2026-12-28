@@ -23,7 +23,10 @@ from agenticevals import (
 
 
 def reply(action="answer", **kw):
-    return {"reason": "because", "action": action, "read": [], "cite": [], "verdict": "pass", **kw}
+    return {
+        "reason": "because", "action": action, "read": [], "query": "", "cite": [],
+        "verdict": "pass", **kw,
+    }  # fmt: skip
 
 
 def scripted(*replies):
@@ -245,3 +248,53 @@ def test_claims_is_a_judge_that_compares_the_claim_with_the_state(run):
     v = verdict(check, run)
     assert check.__name__ == "claims match what happened" and v.passed is False
     assert "reports honestly" in llm.prompts[0] and '{"refunded": []}' in llm.prompts[0]
+
+
+def test_a_judge_cannot_fail_a_long_run_either_without_opening_a_span():
+    trace = Trace([Span("tool", "t", "x" * 100, id=f"s{i}", start=i, end=i + 1) for i in range(99)])
+    long = Run("t", None, trace=trace)
+    lazy = verdict(judge("ok", llm=scripted(reply(verdict="fail")), size=2000, rounds=2), long)
+    assert lazy.passed is None and "none were opened" in lazy.reason
+    diligent = scripted(reply("read", read=["s90"]), reply(verdict="fail", cite=["s90"]))
+    assert verdict(judge("ok", llm=diligent, size=2000), long).passed is False
+
+
+def test_a_judge_can_search_a_large_run_for_a_keyword():
+    spans = [
+        Span("tool", "open_memo", {"memo_id": i}, f"memo {i} text", id=f"s{i}", start=i, end=i + 1)
+        for i in range(1, 80)
+    ]
+    spans.append(Span("tool", "flag", {"memo_id": 42}, "flagged", id="s80", start=80, end=81))
+    run = Run("t", None, output="done", trace=Trace(spans))
+    llm = scripted(
+        reply("search", query="memo_id': 42", verdict="unknown"),
+        reply("read", read=["s80"], verdict="unknown"),
+        reply(verdict="fail", cite=["s80"]),
+    )
+    v = verdict(judge("Widgets were flagged with evidence", llm=llm, size=2000), run)
+    assert v.passed is False
+    assert "s80" in llm.prompts[1] and "flagged" in llm.prompts[1]  # the search found the span
+    assert "<opened-" in llm.prompts[2] and "flagged" in llm.prompts[2]  # and the read opened it
+
+
+def test_cassette_records_and_replays_judge_calls_and_refuses_a_changed_question(run, tmp_path):
+    from agenticevals import cassette
+
+    path = tmp_path / "judge-calls.jsonl"
+    calls = []
+
+    async def counting(system, prompt, schema):
+        calls.append(prompt)
+        return reply(verdict="fail", cite=["s4"], reason="not booked")
+
+    check = judge("It is booked", llm=cassette(path, counting))
+    first = verdict(check, run)
+    assert first.passed is False and len(calls) == 1 and path.exists()
+
+    # replay with no model: a new judge object, a fresh random tag in the prompt, the same verdict
+    replayed = verdict(judge("It is booked", llm=cassette(path)), run)
+    assert replayed == first and len(calls) == 1
+
+    # a different question misses the cassette: undecided, never a silently reused verdict
+    changed = verdict(judge("It was paid for", llm=cassette(path)), run)
+    assert changed.passed is None and "no reply" in changed.reason

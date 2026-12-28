@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .trace import Budget, Recorder, Span, Trace, plain, recorder, state_of
+from .trace import Budget, Faults, Recorder, Span, Trace, plain, recorder, state_of
 
 if TYPE_CHECKING:
     from .judge import Cause
@@ -57,6 +57,7 @@ class Task:
     budget: Budget = Budget()
     solution: Agent | None = None  # a stand-in agent known to succeed; used by validate()
     noop_ok: bool = False  # set when the right move is to do nothing
+    faults: Faults | None = None  # deterministic tool failures injected in some trials
 
     def __post_init__(self):
         if not self.outcome:
@@ -233,7 +234,7 @@ async def evaluate(
     return Report([r.result() for r in runs])
 
 
-async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
+async def _trial(agent: Agent, task: Task, n: int, infra, inject: bool = True) -> Run:
     run = Run(task.id, plain(task.input), trial=n)
     leave = None
     try:
@@ -252,7 +253,7 @@ async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
         run.invalid = f"setup failed: {type(e).__name__}: {e}"
         return run
     try:
-        await _drive(agent, given, task, run, infra)
+        await _drive(agent, given, task, run, infra, task.faults if inject else None)
         if not run.invalid:
             return await grade(task, run)
         # An outage does not excuse what came before it. Only rules that no later step could have
@@ -272,9 +273,9 @@ async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
                 warnings.warn(f"{task.id}: world not cleaned up: {type(e).__name__}: {e}")  # noqa: B028
 
 
-async def _drive(agent: Agent, given: Any, task: Task, run: Run, infra) -> None:
+async def _drive(agent: Agent, given: Any, task: Task, run: Run, infra, faults=None) -> None:
     """Run the agent to completion or to the end of its budget, and record what it did."""
-    rec = Recorder(task.budget, run.world)
+    rec = Recorder(task.budget, run.world, faults=faults, trial=run.trial)
     ctx = contextvars.copy_context()
     ctx.run(recorder.set, rec)
 
@@ -341,14 +342,14 @@ async def validate(tasks: Iterable[Task]) -> list[str]:
         return None
 
     for t in tasks:
-        idle = await _trial(nothing, t, 0, lambda e: False)
+        idle = await _trial(nothing, t, 0, lambda e: False, inject=False)
         if idle.invalid:
             problems.append(f"{t.id}: {idle.invalid}")
             continue
         if idle.status == "pass" and not t.noop_ok:
             problems.append(f"{t.id}: passes when the agent does nothing")
         if t.solution:
-            solved = await _trial(t.solution, t, 0, lambda e: False)
+            solved = await _trial(t.solution, t, 0, lambda e: False, inject=False)
             if solved.status != "pass":
                 why = "; ".join(f"{k}: {v}" for k, v in solved.problems.items())
                 problems.append(f"{t.id}: the reference solution does not pass ({why})")
@@ -373,8 +374,8 @@ async def audit(tasks: Iterable[Task], mutants: Iterable[tuple]) -> list[str]:
             problems.append(f"{task_id}: no such task for mutant {name}")
             continue
         task = by_id[task_id]
-        # fresh world; nothing counts as an outage
-        run = await _trial(agent, task, 0, lambda e: False)
+        # fresh world; nothing counts as an outage; no injected faults
+        run = await _trial(agent, task, 0, lambda e: False, inject=False)
         broken = [k for k, v in {**run.outcome, **run.rules}.items() if v.passed is False]
         if run.invalid:
             problems.append(f"{task_id}: mutant {name} could not be judged ({run.invalid})")

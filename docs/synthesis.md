@@ -570,7 +570,8 @@ and caveats in the README.
    regression gate.
 6. **Effect records for side effects.** attempted / committed / unknown, so a crash after a
    write is reported as unknown rather than guessed.
-7. **Diversity for research swarms.** If every worker reads the same sources, agreement is not
+7. **Fault twins** shipped in v0.4 as `Task(faults=ae.Faults(...))`; **judge search** and the **unread fail** block, **cassette** replay, the **calibration gate**, **OTel import/export normalisation** and per-task `compare` regression lists also shipped. Not built from the repo reading: expected-value verdict provenance, probability-returning judges/cascades, cross-task variance split, task-level rubric fields and hosted tracing UI (see `docs/comparison.md`).
+8. **Diversity for research swarms.** If every worker reads the same sources, agreement is not
    evidence. `cross_agent_duplicates` already counts identical tool calls; the next step is
    source-level overlap (how much of each worker's evidence no one else found) and a check that
    each worker surfaced something distinct. Seed workers with different starting contexts, and

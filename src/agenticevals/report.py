@@ -6,7 +6,7 @@ import json
 import random
 from collections import Counter, defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import comb, sqrt
 from pathlib import Path
 from statistics import mean, stdev, variance
@@ -205,6 +205,8 @@ class Comparison:
     metrics: dict[str, tuple[float, float]]
     better: int = 0  # tasks where b scored higher
     worse: int = 0  # tasks where b scored lower
+    improved: list[str] = field(default_factory=list)  # task ids where b did better
+    regressed: list[str] = field(default_factory=list)  # task ids where b did worse
 
     @property
     def difference(self) -> float:
@@ -222,6 +224,10 @@ class Comparison:
             f"better on {self.better}, worse on {self.worse})"
             + ("" if self.clear else ", not a clear difference")
         ]
+        if self.regressed:
+            out.append(f"regressed: {', '.join(self.regressed[:8])}")
+        if self.improved:
+            out.append(f"improved: {', '.join(self.improved[:8])}")
         for name in (
             "critical_steps",
             "steps",
@@ -271,4 +277,6 @@ def compare(a: Report, b: Report) -> Comparison:
         metrics={k: (ma[k], mb[k]) for k in ma},
         better=better,
         worse=worse,
+        improved=sorted(t for t, df in zip(shared, diffs, strict=True) if df > 0),
+        regressed=sorted(t for t, df in zip(shared, diffs, strict=True) if df < 0),
     )

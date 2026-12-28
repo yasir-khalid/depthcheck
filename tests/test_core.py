@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import tempfile
 import time
 from contextlib import contextmanager
@@ -519,6 +520,9 @@ def test_compare_is_paired_on_shared_tasks():
     assert (mixed.better, mixed.worse) == (4, 0) and mixed.difference == pytest.approx(0.375)
     # paired half-width = t(3) * sd([.75, .25, .25, .25]) / sqrt(4)
     assert mixed.high - mixed.difference == pytest.approx(3.182 * 0.25 / 2, abs=0.01)
+    assert mixed.improved == ["t1", "t2", "t3", "t4"] and mixed.regressed == []
+    flip = compare(runs(t1="pppp", t2="ffff"), runs(t1="ffff", t2="pppp"))
+    assert flip.regressed == ["t1"] and flip.improved == ["t2"] and "regressed: t1" in str(flip)
 
 
 def test_review_starts_with_failures_and_is_reproducible():
@@ -614,3 +618,123 @@ def test_no_side_effects_works_on_none_worlds_and_keeps_key_types():
         run.rules["no side effects"].passed is False
         and "1 changed" in run.rules["no side effects"].reason
     )
+
+
+# --- fault twins: deterministic tool failures injected on purpose ------------------------------
+
+
+@tool
+async def flaky_lookup(q):
+    return {"answer": 42, "note": "a long and useful answer " * 4}
+
+
+def got_answer(run):
+    return isinstance(run.output, dict) and run.output.get("answer") == 42
+
+
+async def one_shot(_, world):
+    return await flaky_lookup("x")
+
+
+async def retrier(_, world):
+    for _ in range(20):
+        try:
+            out = await flaky_lookup("x")
+        except Exception:  # timeout or error: try again
+            continue
+        if isinstance(out, dict):  # a truncated string is not an answer
+            return out
+    raise RuntimeError("gave up")
+
+
+def task_with(faults):
+    return Task("t", "ask", [got_answer], setup=dict, solution=retrier, noop_ok=True, faults=faults)
+
+
+def test_fault_twins_fail_a_fragile_agent_and_are_recorded_in_the_trace():
+    from agenticevals import Faults
+
+    faults = Faults(rate=1.0, tools=("flaky_*",), effects=("timeout",), seed=0)
+    report = go(one_shot, task_with(faults), trials=3)
+    assert report.count("fail") == 3 and "simulated tool timeout" in report.runs[0].error
+    tool_spans = report.runs[0].trace.of("tool")
+    assert tool_spans and "TimeoutError" in tool_spans[0].error
+    assert report.metrics()["tool_errors"] == 1.0
+    # the same rate-1 fault hits a retrier too, unless it gives up; check truncation separately
+    trunc = Faults(rate=1.0, tools=("flaky_*",), effects=("truncate",), seed=0)
+    partial = go(one_shot, task_with(trunc), trials=1).runs[0]
+    assert partial.status == "fail" and partial.output.endswith("…[truncated]")
+    assert partial.trace.of("tool")[0].output.endswith("…[truncated]")
+
+
+def test_fault_twins_are_deterministic_per_seed_and_trial_and_a_retrier_recovers():
+    from agenticevals import Faults
+
+    faults = Faults(rate=0.5, tools=("flaky_*",), effects=("timeout", "truncate"), seed=7)
+    first = go(one_shot, task_with(faults), trials=8)
+    second = go(one_shot, task_with(faults), trials=8)
+    assert [r.status for r in first.runs] == [r.status for r in second.runs]
+    assert 0 < first.count("pass") < 8  # some trials clean, some faulted
+    other = go(one_shot, task_with(dataclasses.replace(faults, seed=8)), trials=8)
+    assert [r.status for r in other.runs] != [r.status for r in first.runs]
+
+    rescued = go(retrier, task_with(faults), trials=8)
+    assert rescued.count("pass") == 8  # retries through every timeout and truncated reply
+
+
+def test_fault_twins_do_not_disturb_validate_or_audit():
+    from agenticevals import Faults
+
+    faults = Faults(rate=1.0, effects=("error",), seed=0)
+    assert asyncio.run(validate([task_with(faults)])) == []
+    # audit runs without faults, so a wrong agent is judged only by the checks
+    assert asyncio.run(audit([task_with(faults)], [(idle, "t", "got_answer")])) == []
+
+
+def test_fault_settings_are_checked():
+    from agenticevals import Faults
+
+    with pytest.raises(ValueError, match="rate"):
+        Faults(rate=1.5)
+    with pytest.raises(ValueError, match="effects"):
+        Faults(effects=("explode",))
+    with pytest.raises(ValueError, match="tool pattern"):
+        Faults(tools=())
+
+
+# --- calibration as a diagnostic test --------------------------------------------------------
+
+
+def test_calibration_reports_the_2x2_and_gates_a_judge():
+    good, bad = Run("t", None, output=1), Run("t", None, output=0)
+
+    def check(run):  # fails output 0: 9 of 10 bad runs caught, 1 of 5 good runs wrongly failed
+        return run.output == 1
+
+    labelled = [(bad, False)] * 9 + [(good, True)] * 4 + [(good, False), (bad, True)]
+    cal = asyncio.run(calibrate(check, labelled))
+    assert (cal.tp, cal.fn, cal.tn, cal.fp) == (9, 1, 4, 1)
+    assert (cal.catches, cal.accepts, cal.precision) == (0.9, 0.8, 0.9)
+    assert cal.f1 == pytest.approx(0.9) and cal.kappa == pytest.approx(0.70, abs=0.01)
+    assert cal.ac1 == pytest.approx(0.76, abs=0.01)
+    assert cal.ppv(0.05) == pytest.approx(0.9 * 0.05 / (0.9 * 0.05 + 0.2 * 0.95))
+    assert cal.ok, cal.problems
+    assert "human failed   human passed" in cal.table()
+
+    # an over-flagger: catches every bad run but fails 4 of 5 good ones
+    false_alarm = Run("t", None, output=0)  # a good run the check wrongly fails
+    noisy = asyncio.run(
+        calibrate(check, [(bad, False)] * 10 + [(good, True)] + [(false_alarm, True)] * 4)
+    )
+    assert (noisy.precision, noisy.accepts) == (pytest.approx(10 / 14), 0.2)
+    assert not noisy.ok and any("precision" in p for p in noisy.problems)
+
+    # too few bad runs never passes, however perfect
+    tiny = asyncio.run(calibrate(check, [(bad, False)] * 3 + [(good, True)] * 3))
+    assert not tiny.ok and any("at least 10" in p for p in tiny.problems)
+    # undecided verdicts count against both rates and land in the fp/fn cells
+    unsure = asyncio.run(
+        calibrate(lambda r: Verdict(None), [(bad, False)] * 10 + [(good, True)] * 6)
+    )
+    assert (unsure.tp, unsure.fn, unsure.tn, unsure.fp) == (0, 10, 0, 6)
+    assert (unsure.catches, unsure.accepts) == (0.0, 0.0)

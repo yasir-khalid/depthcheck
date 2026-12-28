@@ -14,6 +14,7 @@ import heapq
 import inspect
 import itertools
 import json
+import random
 import threading
 import time
 import warnings
@@ -23,6 +24,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from typing import Any
 
 STEPS = ("llm", "tool")  # the span kinds that count as doing work
@@ -68,6 +70,39 @@ class BudgetExceeded(BaseException):
     """
 
 
+@dataclass(frozen=True)
+class Faults:
+    """Fault twins: deterministic tool failures injected on purpose into some trials.
+
+    A reliability suite runs the same task with and without faults. Every matching tool call
+    fails with probability `rate`, chosen by a hash of (seed, trial, call index, tool name) so
+    reruns are identical. Effects: "timeout" raises TimeoutError, "error" raises RuntimeError,
+    "truncate" returns half the result (a partial response, possibly invalid JSON). A fault is
+    the agent's own problem to handle: a trial that dies from one fails, and is never `invalid`.
+    Faults apply to `@tool` / `@agent`-decorated functions; raw `with span("tool", ...)` blocks
+    are not touched. `validate` and `audit` ignore them.
+    """
+
+    rate: float = 0.25
+    tools: tuple[str, ...] = ("*",)
+    effects: tuple[str, ...] = ("timeout", "error", "truncate")
+    seed: int = 0
+
+    def __post_init__(self):
+        if not 0 <= self.rate <= 1:
+            raise ValueError("rate must be between 0 and 1")
+        if not self.effects or any(e not in ("timeout", "error", "truncate") for e in self.effects):
+            raise ValueError('effects are chosen from "timeout", "error", "truncate"')
+        if not self.tools:
+            raise ValueError("name at least one tool pattern")
+
+
+def _truncate(x: Any) -> str:
+    """Half a result: enough to look useful, not enough to be complete."""
+    body = text(x)
+    return body[: max(1, len(body) // 2)] + " …[truncated]"
+
+
 # --- recording ------------------------------------------------------------------------------
 
 
@@ -75,15 +110,36 @@ _live: weakref.WeakSet[Recorder] = weakref.WeakSet()  # trials now running
 
 
 class Recorder:
-    def __init__(self, budget: Budget | None = None, world: Any = None):
+    def __init__(
+        self,
+        budget: Budget | None = None,
+        world: Any = None,
+        faults: Faults | None = None,
+        trial: int = 0,
+    ):
         self.budget = budget or Budget()
         self.world = world  # never recorded: it may hold the answers
+        self.faults, self.trial = faults, trial
         _live.add(self)
         self.spans: list[Span] = []
         self.closed = False
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
         self._steps = self._tokens = 0
+        self._fault_calls: dict[str, int] = {}
+
+    def tool_fault(self, name: str) -> str | None:
+        """The effect to inject into this call of tool `name`, or None to let it work."""
+        f = self.faults
+        if f is None or not any(fnmatchcase(name, pattern) for pattern in f.tools):
+            return None
+        with self._lock:
+            n = self._fault_calls.get(name, 0)
+            self._fault_calls[name] = n + 1
+        rng = random.Random(f"{f.seed}:{self.trial}:{name}:{n}")
+        if rng.random() >= f.rate:
+            return None
+        return f.effects[rng.randrange(len(f.effects))]
 
     def exhausted(self) -> str | None:
         b = self.budget
@@ -206,19 +262,37 @@ def _traced(kind: str):
             @functools.wraps(fn)
             async def wrapper(*a, **kw):
                 with span(kind, label, arguments(a, kw)) as s:
+                    effect = _inject(kind, label)
                     s.output = await fn(*a, **kw)
+                    s.output = _apply_effect(effect, s.output)
                     return s.output
         else:
 
             @functools.wraps(fn)
             def wrapper(*a, **kw):
                 with span(kind, label, arguments(a, kw)) as s:
+                    effect = _inject(kind, label)
                     s.output = fn(*a, **kw)
+                    s.output = _apply_effect(effect, s.output)
                     return s.output
 
         return wrapper
 
     return decorate
+
+
+def _inject(kind: str, label: str) -> str | None:
+    """Ask the trial's recorder whether this tool call should fail (fault twins)."""
+    rec = recorder.get()
+    return rec.tool_fault(label) if rec is not None and kind == "tool" else None
+
+
+def _apply_effect(effect: str | None, value: Any) -> Any:
+    if effect == "timeout":
+        raise TimeoutError("simulated tool timeout")
+    if effect == "error":
+        raise RuntimeError("simulated tool error")
+    return _truncate(value) if effect == "truncate" else value
 
 
 agent = _traced("agent")
@@ -475,41 +549,61 @@ class Trace:
     def __str__(self) -> str:
         return self.outline()
 
-    # --- import -------------------------------------------------------------------------
+    # --- OpenTelemetry --------------------------------------------------------------------
 
     @classmethod
     def from_otel(cls, spans: Any) -> Trace:
-        """Build a trace from OpenTelemetry GenAI spans, so any instrumented framework works.
+        """Build a trace from OpenTelemetry spans, so any instrumented framework works.
 
         Takes finished SDK spans (`InMemorySpanExporter().get_finished_spans()`) or decoded OTLP
-        JSON. Pass the spans of one run; if several traces are mixed in, they are merged.
+        JSON. Understands the OpenTelemetry GenAI conventions (`invoke_agent`, `execute_tool`,
+        `chat`), OpenInference/Phoenix attributes (`openinference.span.kind`) and Langfuse
+        observation types. Tool results wrapped as `{"value": ...}` or `{"parts": [...]}` are
+        unwrapped, and usage is counted on model-call spans only, so an agent span that repeats
+        its children's totals is not counted twice. Spans of one run are expected; several runs
+        mixed in one list are merged.
         """
         rows = [_otel_row(s) for s in _otel_flatten(spans)]
         rows.sort(key=lambda r: r["start"])
         ids = {r["id"]: f"s{i}" for i, r in enumerate(rows, 1)}
         out = []
         for r in rows:
-            a, op = r["attrs"], r["attrs"].get("gen_ai.operation.name")
-            if op in ("invoke_agent", "invoke_workflow"):
-                kind, name = "agent", a.get("gen_ai.agent.name") or r["name"]
-            elif op in ("execute_tool", "retrieval"):
-                kind, name = "tool", a.get("gen_ai.tool.name") or r["name"]
-            elif op in ("chat", "generate_content", "text_completion"):
-                kind, name = "llm", a.get("gen_ai.request.model") or r["name"]
+            a = r["attrs"]
+            kind, name = _otel_kind_and_name(a, r["name"])
+            if kind == "tool":
+                inp = a.get("gen_ai.tool.call.arguments")
+                if inp is None:
+                    inp = a.get("input.value", a.get("langfuse.observation.input"))
+                out_val = a.get("gen_ai.tool.call.result")
+                if out_val is None:
+                    out_val = a.get("output.value", a.get("langfuse.observation.output"))
+                out_val = _otel_tool_result(_maybe_json(out_val))
             else:
-                kind, name = "step", r["name"]
-            io = ("tool.call.arguments", "tool.call.result")
-            if kind != "tool":
-                io = ("input.messages", "output.messages")
+                inp = a.get("gen_ai.input.messages", a.get("input.value"))
+                if inp is None:
+                    inp = a.get("langfuse.observation.input")
+                out_val = a.get("gen_ai.output.messages", a.get("output.value"))
+                if out_val is None:
+                    out_val = a.get("langfuse.observation.output")
             out.append(
                 Span(
                     kind=kind,
                     name=name,
-                    input=_maybe_json(a.get(f"gen_ai.{io[0]}")),
-                    output=_maybe_json(a.get(f"gen_ai.{io[1]}")),
+                    input=_maybe_json(inp),
+                    output=_maybe_json(out_val),
                     error=r["error"],
-                    tokens_in=int(a.get("gen_ai.usage.input_tokens") or 0),
-                    tokens_out=int(a.get("gen_ai.usage.output_tokens") or 0),
+                    tokens_in=_otel_int(
+                        a,
+                        "gen_ai.usage.input_tokens",
+                        "gen_ai.usage.prompt_tokens",
+                        "llm.token_count.prompt",
+                    ),
+                    tokens_out=_otel_int(
+                        a,
+                        "gen_ai.usage.output_tokens",
+                        "gen_ai.usage.completion_tokens",
+                        "llm.token_count.completion",
+                    ),
                     id=ids[r["id"]],
                     parent=ids.get(r["parent"]),
                     start=r["start"] / 1e9,
@@ -517,14 +611,154 @@ class Trace:
                 )
             )
         trace = cls(out)
-        # Agent spans often repeat the total of the model calls inside them: count it once.
+        # Usage belongs to model-call spans. Agent or workflow spans often repeat the total of
+        # the calls inside them (or the framework emits both); count it once, on the llm spans.
         inside: dict[str, int] = {}
         for s in reversed(trace._order):
             below = sum(inside[c.id] for c in trace.children(s))
-            if below:
+            if below and s.kind != "llm":
                 s.tokens_in = s.tokens_out = 0
             inside[s.id] = below + s.tokens
         return trace
+
+    def to_otel(self) -> dict[str, Any]:
+        """The trace as OTLP-JSON spans, readable by any OpenTelemetry viewer (Phoenix, Langfuse,
+        Jaeger) and by `Trace.from_otel`. Uses the GenAI conventions for agent, tool and model
+        spans (`invoke_agent`, `execute_tool`, `chat`) and keeps the input, output, tokens, error
+        and timing. No dependency on the OpenTelemetry SDK is needed."""
+        ids = {s.id: f"{i:016x}" for i, s in enumerate(self._order, 1)}
+        rows = []
+        for s in self._order:
+            attrs: dict[str, Any] = {"agenticevals.kind": s.kind}
+            op = {"agent": "invoke_agent", "tool": "execute_tool", "llm": "chat"}.get(s.kind)
+            if op:
+                attrs["gen_ai.operation.name"] = op
+            if s.kind == "agent":
+                attrs["gen_ai.agent.name"] = s.name
+            elif s.kind == "tool":
+                attrs["gen_ai.tool.name"] = s.name
+                if s.input is not None:
+                    attrs["gen_ai.tool.call.arguments"] = _otlp_json(s.input)
+                if s.output is not None:
+                    attrs["gen_ai.tool.call.result"] = _otlp_json(s.output)
+            elif s.kind == "llm":
+                attrs["gen_ai.request.model"] = s.name
+            if s.kind != "tool":
+                if s.input is not None:
+                    attrs["gen_ai.input.messages"] = _otlp_json(s.input)
+                if s.output is not None:
+                    attrs["gen_ai.output.messages"] = _otlp_json(s.output)
+            if s.tokens_in:
+                attrs["gen_ai.usage.input_tokens"] = s.tokens_in
+            if s.tokens_out:
+                attrs["gen_ai.usage.output_tokens"] = s.tokens_out
+            row = {
+                "traceId": "0" * 31 + "1",
+                "spanId": ids[s.id],
+                "parentSpanId": ids.get(s.parent, "") if s.parent else "",
+                "name": f"{op} {s.name}" if op else s.name,
+                "startTimeUnixNano": str(int(round(s.start * 1e9))),
+                "endTimeUnixNano": str(int(round((s.end if s.end is not None else s.start) * 1e9))),
+                "attributes": [{"key": k, "value": _otlp_value(v)} for k, v in attrs.items()],
+            }
+            if s.error:
+                row["status"] = {"code": 2, "message": s.error}
+            rows.append(row)
+        return {
+            "resourceSpans": [
+                {
+                    "resource": {
+                        "attributes": [
+                            {"key": "service.name", "value": {"stringValue": "agenticevals"}}
+                        ]
+                    },
+                    "scopeSpans": [{"scope": {"name": "agenticevals"}, "spans": rows}],
+                }
+            ]
+        }
+
+
+def _otel_kind_and_name(a: dict[str, Any], default: str) -> tuple[str, str]:
+    """Span kind and name from GenAI conventions, with OpenInference and Langfuse fallbacks."""
+    gen = a.get("gen_ai.operation.name")
+    oi = str(a.get("openinference.span.kind") or "").upper()
+    lf = str(a.get("langfuse.observation.type") or "").lower()
+    own = a.get("agenticevals.kind")
+    if own in ("agent", "tool", "llm", "message", "step"):
+        kind = own
+    elif gen in ("invoke_agent", "invoke_workflow") or oi == "AGENT" or lf == "agent":
+        kind = "agent"
+    elif (
+        gen in ("execute_tool", "retrieval")
+        or oi in ("TOOL", "RETRIEVER")
+        or lf == "tool"
+        or (a.get("gen_ai.tool.name") and not gen)
+    ):
+        kind = "tool"
+    elif (
+        gen in ("chat", "generate_content", "text_completion", "realtime_inference")
+        or oi == "LLM"
+        or lf == "generation"
+    ):
+        kind = "llm"
+    else:
+        kind = "step"
+    if kind == "agent":
+        name = a.get("gen_ai.agent.name") or a.get("agent.name") or _strip_op(default)
+    elif kind == "tool":
+        name = a.get("gen_ai.tool.name") or a.get("tool.name") or _strip_op(default)
+    elif kind == "llm":
+        name = a.get("gen_ai.request.model") or a.get("llm.model_name") or _strip_op(default)
+    else:
+        name = default
+    return kind, name
+
+
+def _strip_op(name: str) -> str:
+    for op in ("invoke_agent", "invoke_workflow", "execute_tool", "chat", "generate_content"):
+        if name.startswith(op + " "):
+            return name[len(op) + 1 :]
+    return name
+
+
+def _otel_int(a: dict[str, Any], *keys: str) -> int:
+    for key in keys:
+        value = a.get(key)
+        if value not in (None, ""):
+            return int(float(value))
+    return 0
+
+
+def _otel_tool_result(value: Any) -> Any:
+    """Unwrap a GenAI tool result: {"value": ...} or {"parts": [{"type", "content"}]}."""
+    if not isinstance(value, dict):
+        return value
+    if "value" in value:
+        return value["value"]
+    parts = value.get("parts")
+    if isinstance(parts, list):
+        out = []
+        for part in parts:
+            if isinstance(part, dict):
+                out.append(part.get("content", part.get("text", part)))
+            else:
+                out.append(part)
+        return out[0] if len(out) == 1 else out
+    return value
+
+
+def _otlp_json(x: Any) -> str:
+    return x if isinstance(x, str) else json.dumps(plain(x), ensure_ascii=False)
+
+
+def _otlp_value(v: Any) -> dict[str, Any]:
+    if isinstance(v, bool):
+        return {"boolValue": v}
+    if isinstance(v, int):
+        return {"intValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    return {"stringValue": str(v)}
 
 
 def _otel_flatten(x: Any) -> list[Any]:
@@ -540,25 +774,44 @@ def _otel_row(s: Any) -> dict[str, Any]:
     if isinstance(s, dict):
         status = s.get("status") or {}
         failed = status.get("code") in (2, "STATUS_CODE_ERROR")
-        return {
-            "id": s["spanId"],
-            "parent": s.get("parentSpanId") or None,
-            "name": s["name"],
-            "start": int(s["startTimeUnixNano"]),
-            "end": int(s["endTimeUnixNano"]),
-            "attrs": {a["key"]: _otel_value(a["value"]) for a in s.get("attributes", [])},
-            "error": (status.get("message") or "error") if failed else None,
-        }
-    failed = s.status.status_code.name == "ERROR"
+        attrs = {a["key"]: _otel_value(a["value"]) for a in s.get("attributes", [])}
+        events = [
+            {
+                "name": e.get("name", ""),
+                "attrs": {a["key"]: _otel_value(a["value"]) for a in e.get("attributes", [])},
+            }
+            for e in s.get("events", [])
+        ]
+        error = (status.get("message") or "error") if failed else None
+        span_id, parent = s["spanId"], s.get("parentSpanId") or None
+        name, start, end = s["name"], int(s["startTimeUnixNano"]), int(s["endTimeUnixNano"])
+    else:
+        failed = s.status.status_code.name == "ERROR"
+        attrs = dict(s.attributes or {})
+        events = [{"name": e.name, "attrs": dict(e.attributes or {})} for e in (s.events or [])]
+        error = (s.status.description or "error") if failed else None
+        span_id = s.context.span_id
+        parent = s.parent.span_id if s.parent else None
+        name, start, end = s.name, s.start_time, s.end_time
+    if error is None:
+        error = _otel_event_error(events) or (
+            f"error.type={attrs['error.type']}" if attrs.get("error.type") else None
+        )
     return {
-        "id": s.context.span_id,
-        "parent": s.parent.span_id if s.parent else None,
-        "name": s.name,
-        "start": s.start_time,
-        "end": s.end_time,
-        "attrs": dict(s.attributes or {}),
-        "error": (s.status.description or "error") if failed else None,
-    }
+        "id": span_id, "parent": parent, "name": name, "start": start, "end": end,
+        "attrs": attrs, "error": error,
+    }  # fmt: skip
+
+
+def _otel_event_error(events: list[dict[str, Any]]) -> str | None:
+    """An exception recorded as a span event counts as the span's error (GenAI tools do this)."""
+    for e in events:
+        if e["name"] == "exception" or e["name"].startswith("exception"):
+            a = e["attrs"]
+            kind, message = a.get("exception.type"), a.get("exception.message")
+            if kind or message:
+                return ": ".join(str(x) for x in (kind, message) if x)
+    return None
 
 
 def _otel_value(v: dict[str, Any]) -> Any:

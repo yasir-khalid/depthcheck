@@ -98,7 +98,9 @@ ae.judge(
 )
 ```
 
-The judge sees an outline of the run and opens the spans it wants to read, so it works on traces far too long to paste into a prompt. Spans it cites must exist, it cannot approve a long run without opening any of it, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
+The judge sees an outline of the run and opens the spans it wants to read, or searches them for a term (`action: "search"` with `query`), so it works on traces far too long to paste into a prompt. Spans it cites must exist, it cannot pass or fail a run whose outline leaves spans out without opening any of them, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
+
+Wrap any judge LLM in `ae.cassette("judges.jsonl", llm)` to record its replies on the first run and replay them offline afterwards; a changed criterion or prompt misses the cassette rather than reusing an old verdict.
 
 The default is Claude Opus 5.5. Use `llm=ae.openrouter("deepseek/deepseek-v4.1-flash")` for OpenRouter, or `ae.openai_compatible(model, base_url=..., api_key=..., headers=...)` for any OpenAI-compatible endpoint. Anything else is one function:
 
@@ -119,7 +121,26 @@ await ae.audit(tasks, mutants)  # [(wrong_agent, task_id, check_it_must_fail), .
 await ae.calibrate(check, labelled)  # [(run, True), (run, False), ...] labelled by a human
 ```
 
-`validate` proves a task is solvable and not free. `audit` tests the checks themselves: every deliberately wrong agent must be caught by the check written for it; one that passes, crashes or is caught by another check is reported. `calibrate` reports the share of bad runs the judge catches and of good runs it accepts, and lists the disagreements. A judge you have not calibrated is an opinion.
+`validate` proves a task is solvable and not free. `audit` tests the checks themselves: every deliberately wrong agent must be caught by the check written for it; one that passes, crashes or is caught by another check is reported. `calibrate` treats a judge as a diagnostic test for "this run is bad": `cal.table()` is the 2×2 with an undecided row, and it reports precision, F1, kappa, Gwet's AC1 and `ppv(prevalence)` beside catches and accepts, plus an `ok` gate (recall ≥ .75, precision ≥ .75, F1 ≥ .80, at least 10 bad runs; specificity ≥ .75 and kappa ≥ .60 when there are 5 or more good runs). A judge you have not calibrated is an opinion.
+
+### Fault twins: make the tool fail on purpose
+
+A reliability question needs both halves of the trial pair: the same task clean, and the same task with tools that fail. `ae.Faults` injects seeded failures into `@tool` calls on the eval side, so the agent is judged on whether it notices, retries or gives up:
+
+```python
+task = ae.Task(
+    "refund-7",
+    "Customer wants a refund for order 7.",
+    outcome=[paid_7],
+    setup=Account,
+    faults=ae.Faults(
+        rate=0.4, tools=("lookup_*",), effects=("timeout", "error", "truncate"), seed=0
+    ),
+)
+report = await ae.evaluate(agent, [task], trials=10)  # some trials clean, some with failing tools
+```
+
+Which calls fail is a hash of seed, trial, call index and tool name, so reruns are identical. A `timeout` or `error` raises inside the tool, `truncate` returns half the result (possibly invalid JSON); the fault shows in the trace as a tool error and a trial that dies from one **fails** (it is never `invalid`). `validate` and `audit` ignore faults, so the reference passing still means something.
 
 ## Reading results
 
@@ -140,6 +161,30 @@ report.save("runs.jsonl")
 `critical_steps` counts only the longest chain of dependent work. A lead that calls its workers one after another gains nothing by having more of them.
 
 A run that ended in an outage (lost connection, rate limit, server error) is *invalid* and left out, unless the agent had already broken a `never` or `requires` rule. Pass `infra=` to decide what counts as an outage.
+
+## How it compares
+
+We cloned and read 20 open-source evaluation and tracing libraries (DeepEval, Ragas, LangChain
+agentevals, LangSmith SDK, Inspect AI and Scout, autoevals, pydantic_evals, promptfoo,
+openai/evals, Phoenix, TruLens, Langfuse, Opik, MLflow, Strands Evals, τ²-bench, Harbor,
+lm-evaluation-harness, OpenTelemetry GenAI conventions). The full matrix and sources are in
+[docs/comparison.md](docs/comparison.md). In short:
+
+- **agenticevals is the only one of them** that combines world-state outcomes, path rules that
+  allow any route, per-role checks on every agent (`each`), swarm metrics (critical path,
+  duplicates), no-op/reference validation, a mutant audit of the checks, judges that investigate
+  long traces with citation and abstention, a judge-calibration gate, task-clustered intervals
+  and paired comparisons — with zero required dependencies.
+- **Trajectory matchers** (LangChain agentevals, Ragas `ToolCallAccuracy`, pydantic_evals
+  `TrajectoryMatch`, DeepEval `ToolCorrectness`, promptfoo `trajectory:*`) compare tool calls with
+  a reference list. That is exactly the brittle grader this library exists to replace: a bash-level
+  agent solves the same task by many different command sequences.
+- **Metric and judge libraries** (DeepEval, Ragas, autoevals, Phoenix, MLflow scorers) grade output
+  text and ship large metric catalogues and hosted features; we ship one judge mechanism and task
+  code that reads the world.
+- **Observability platforms** (LangSmith, Phoenix, Langfuse, Opik, MLflow) are better at
+  dashboards, datasets, experiments and human review; **Inspect** and **Harbor** are better at
+  container sandboxes. They compose with us: export traces with `to_otel()`.
 
 ## Cookbook: one runnable example per kind of agent
 
@@ -241,7 +286,8 @@ The tasks are small and few, so read the scores as a test of the library, not as
 ## Recording
 
 - **Your own code:** `@ae.agent`, `@ae.tool`, `ae.send(to, content)` for peer messages, and `with ae.span("llm", model, prompt) as s:` around model calls (set `s.output`, `s.tokens_in`, `s.tokens_out`, `s.cost`). Outside an eval they do nothing.
-- **Any framework with OpenTelemetry GenAI spans:** return `output, ae.Trace.from_otel(spans)` from your agent.
+- **Any framework with OpenTelemetry GenAI spans:** return `output, ae.Trace.from_otel(spans)` from your agent. The importer also reads OpenInference/Phoenix and Langfuse spans, unwraps GenAI tool results, and counts usage on model spans only.
+- **Any OpenTelemetry viewer:** `run.trace.to_otel()` gives OTLP-JSON spans in the GenAI conventions, ready for Phoenix, Langfuse, Jaeger or `Trace.from_otel`.
 - **Runs that already happened:** `await ae.grade(task, ae.Run(task.id, task.input, output, world, trace))`.
 
 An agent's name is its role. Call fifty parallel workers `worker`, not `worker-17`.
@@ -258,6 +304,8 @@ An agent's name is its role. Call fifty parallel workers `worker`, not `worker-1
 - **`no_side_effects` sees only the world object's data.** Files on disk, a database or a remote service are outside it; check those directly. A world with no inspectable attributes (an opaque C handle, say) is compared by its repr and can miss changes.
 - **`claims` is still a judge.** It caught 11 of 11 blatant false claims in our saved runs, with the state shown, but studies find judges miss subtler ones. Prefer a state check, and calibrate.
 - **`audit` tests only the mutants you wrote.** It proves a wrong agent is caught by the check you expected; it cannot prove you thought of every way to be wrong.
+- **`Faults` touches decorated tools only.** Timeouts, errors and truncated results are injected into `@tool` calls; a tool that calls the network synchronously or a raw `span("tool")` block is not interrupted. A fault is a simulation, not a chaos proxy for your production system.
+- **`calibrate` is only as good as its labels.** A 2×2 on a dozen hand-picked runs cannot establish a judge; the gate needs at least 10 human-failed runs and enough good ones, and labels themselves carry noise.
 - **`diagnose` gives leads, not facts.** Failures can have several fair explanations. Its categories are a starting point: pass your own `modes` once you have read your traces.
 - **Judges have blind spots,** cheating above all. See the note in `no_cheating`.
 

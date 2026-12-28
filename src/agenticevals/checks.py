@@ -175,31 +175,128 @@ def each(role: str, check: Check, at_least: int = 1) -> Check:
 
 @dataclass
 class Calibration:
-    """How far a check agrees with a human.
+    """How far a check agrees with human labels, as a diagnostic test for "this run is bad".
 
-    catches: share of the runs a human failed that the check failed too.
-    accepts: share of the runs a human passed that the check passed too.
-    An undecided verdict counts against both.
+    A check that fails runs is like a test that returns positive: the condition is a bad run.
+    catches = recall (share of human-failed runs the check fails); accepts = specificity (share
+    of human-passed runs the check passes). An undecided verdict counts against both. The other
+    fields are the standard diagnostic-accuracy view of the same 2x2 table.
+
+    ok applies thresholds modelled on tau2-bench's judge validation: recall >= 0.75,
+    precision >= 0.75, F1 >= 0.80, at least 10 human-failed runs, and with 5 or more good runs
+    specificity >= 0.75 and Cohen's kappa >= 0.60. A judge that has not passed a gate like this
+    on your own labels is an opinion.
     """
 
     catches: float | None
     accepts: float | None
     disagreements: list[tuple[Run, bool, Verdict]] = field(default_factory=list, repr=False)
+    tp: int = 0  # bad runs the check failed
+    fn: int = 0  # bad runs the check missed (passed or undecided)
+    tn: int = 0  # good runs the check passed
+    fp: int = 0  # good runs the check failed or was undecided on
+
+    @property
+    def n(self) -> int:
+        return self.tp + self.fn + self.tn + self.fp
+
+    @property
+    def precision(self) -> float | None:
+        """Of the runs the check fails, the share a human also failed."""
+        return self.tp / (self.tp + self.fp) if self.tp + self.fp else None
+
+    @property
+    def f1(self) -> float | None:
+        p, r = self.precision, self.catches
+        return (
+            2 * p * r / (p + r) if p and r else (0.0 if p is not None and r is not None else None)
+        )
+
+    @property
+    def kappa(self) -> float | None:
+        """Cohen's kappa: the check's pass/fail against human labels (undecided counts as fail)."""
+        n = self.n
+        if not n:
+            return None
+        po = (self.tp + self.tn) / n
+        pe = (
+            (self.tp + self.fn) * (self.tp + self.fp) + (self.tn + self.fp) * (self.tn + self.fn)
+        ) / n**2
+        return (po - pe) / (1 - pe) if pe < 1 else None
+
+    @property
+    def ac1(self) -> float | None:
+        """Gwet's AC1: chance-corrected agreement from prevalence, robust at extreme rates."""
+        n = self.n
+        if not n:
+            return None
+        po = (self.tp + self.tn) / n
+        pi = ((self.tp + self.fn) / n + (self.tp + self.fp) / n) / 2
+        pe = 2 * pi * (1 - pi)
+        return (po - pe) / (1 - pe) if pe < 1 else None
+
+    def ppv(self, prevalence: float) -> float | None:
+        """If the check fails a run, how likely is it bad at this base rate? e.g. ppv(0.05)."""
+        if self.catches is None or self.accepts is None or not 0 <= prevalence <= 1:
+            return None
+        hit = self.catches * prevalence
+        false = (1 - self.accepts) * (1 - prevalence)
+        return hit / (hit + false) if hit + false else None
+
+    @property
+    def problems(self) -> list[str]:
+        """Why this check has not passed the gate. Empty means it has."""
+        out = []
+        if self.tp + self.fn < 10:
+            out.append(f"only {self.tp + self.fn} human-failed runs; the gate needs at least 10")
+        if self.catches is None or self.catches < 0.75:
+            out.append(f"recall (catches) {self.catches!r} is below 0.75")
+        if self.precision is None or self.precision < 0.75:
+            out.append(f"precision {self.precision!r} is below 0.75")
+        if self.f1 is None or self.f1 < 0.80:
+            out.append(f"F1 {self.f1!r} is below 0.80")
+        if self.tn + self.fp >= 5:
+            if self.accepts is None or self.accepts < 0.75:
+                out.append(f"specificity (accepts) {self.accepts!r} is below 0.75")
+            if self.kappa is None or self.kappa < 0.60:
+                out.append(f"kappa {self.kappa!r} is below 0.60")
+        return out
+
+    @property
+    def ok(self) -> bool:
+        """Whether this check passed the gate on these labels."""
+        return not self.problems
+
+    def table(self) -> str:
+        return (
+            "                  human failed   human passed\n"
+            f"check fails       {self.tp:>12}   {self.fp:>12}\n"
+            f"check passes      {self.fn:>12}   {self.tn:>12}"
+        )
 
     def __str__(self) -> str:
         def show(x):
-            return "n/a (no such labels)" if x is None else f"{x:.0%}"
+            return "n/a" if x is None else f"{x:.0%}"
 
         return (
-            f"catches {show(self.catches)} of failures, accepts {show(self.accepts)} of good runs, "
-            f"{len(self.disagreements)} disagreements"
+            f"catches {show(self.catches)} of failures, accepts {show(self.accepts)} of good runs "
+            f"(n={self.n}: {self.tp + self.fn} bad, {self.tn + self.fp} good; precision "
+            f"{show(self.precision)}, F1 {show(self.f1)}, kappa {show(self.kappa)}, AC1 "
+            f"{show(self.ac1)}; {len(self.disagreements)} disagreements; gate: "
+            + ("passed" if self.ok else "; ".join(self.problems))
+            + ")"
         )
 
 
 async def calibrate(
     check: Check, labelled: Iterable[tuple[Run, bool]], concurrency: int = 8
 ) -> Calibration:
-    """Compare a check with human pass/fail labels. Do this before trusting any judge."""
+    """Compare a check with human pass/fail labels. Do this before trusting any judge.
+
+    `labelled` is [(run, human_passed)]: True means a person judged the run good. Read the
+    resulting 2x2 (`.table()`), not just the two headline rates: precision and PPV at a realistic
+    failure rate can be low even when recall looks fine. `.ok` applies a validation gate.
+    """
     labelled, gate = list(labelled), asyncio.Semaphore(concurrency)
 
     async def one(run: Run) -> Verdict:
@@ -208,11 +305,10 @@ async def calibrate(
 
     said = await asyncio.gather(*(one(run) for run, _ in labelled))
     rows = [(run, human, v) for (run, human), v in zip(labelled, said, strict=True)]
-
-    def agreement(label: bool) -> float | None:
-        hits = [v.passed is label for _, human, v in rows if human is label]
-        return sum(hits) / len(hits) if hits else None
-
+    bad = [v.passed is False for _, human, v in rows if human is False]
+    good = [v.passed is True for _, human, v in rows if human is True]
+    frac = lambda xs: sum(xs) / len(xs) if xs else None  # noqa: E731
+    tp, fn, tn, fp = sum(bad), len(bad) - sum(bad), sum(good), len(good) - sum(good)
     return Calibration(
-        agreement(False), agreement(True), [r for r in rows if r[2].passed is not r[1]]
+        frac(bad), frac(good), [r for r in rows if r[2].passed is not r[1]], tp, fn, tn, fp
     )
