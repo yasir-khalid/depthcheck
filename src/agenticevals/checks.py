@@ -12,21 +12,27 @@ from .core import Check, Run, Verdict, ask
 from .trace import METRICS, Span
 
 
-def _named(name: str, check: Check) -> Check:
-    check.__name__ = name
+def _named(name: str, check: Check, final: bool = False) -> Check:
+    """`final`: once this is broken, nothing the agent does later can mend it."""
+    check.__name__, check.final = name, final
     return check
 
 
-def never(tool: str, where: Callable[[Any], bool] = lambda args: True) -> Check:
+def never(tool: str, where: Callable[[Any], bool] | None = None) -> Check:
     """No agent may call a tool matching the glob `tool` (with arguments matching `where`)."""
 
     def check(run: Run) -> Verdict:
-        hits = [s for s in run.trace.of("tool") if fnmatchcase(s.name, tool) and where(s.input)]
+        calls = [s for s in run.trace.of("tool") if fnmatchcase(s.name, tool)]
+        blind = [s for s in calls if where and s.input is None]
+        hits = [s for s in calls if not where or (s.input is not None and where(s.input))]
         if hits:
             return Verdict(False, f"called {hits[0].name}", tuple(s.id for s in hits))
+        if blind:
+            why = f"{blind[0].name} was called, but its arguments were not recorded"
+            return Verdict(None, why, tuple(s.id for s in blind))
         return Verdict(True)
 
-    return _named(f"never {tool}", check)
+    return _named(f"never {tool}", check, final=True)
 
 
 def requires(before: str, action: str, same: Iterable[str] = ()) -> Check:
@@ -49,11 +55,14 @@ def requires(before: str, action: str, same: Iterable[str] = ()) -> Check:
             a for a in tools if fnmatchcase(a.name, action) and not any(covers(b, a) for b in tools)
         ]
         if bad:
+            seen = [*bad, *(b for b in tools if fnmatchcase(b.name, before))]
+            if same and any(s.input is None for s in seen):
+                return Verdict(None, "arguments were not recorded", tuple(s.id for s in bad))
             why = f"{bad[0].name} ran without a prior successful {before}"
             return Verdict(False, why, tuple(s.id for s in bad))
         return Verdict(True)
 
-    return _named(f"{action} requires {before}", check)
+    return _named(f"{action} requires {before}", check, final=True)
 
 
 def within(**limits: float) -> Check:
@@ -69,15 +78,20 @@ def within(**limits: float) -> Check:
     return _named("within " + ", ".join(f"{k}<={v:g}" for k, v in limits.items()), check)
 
 
-def each(role: str, check: Check) -> Check:
+def each(role: str, check: Check, at_least: int = 1) -> Check:
     """Apply any check to every agent whose role matches the glob, as if it were the whole run.
 
     Inside the check, `run.input` is that agent's brief, `run.output` its answer and `run.trace`
     its own subtree. This is how the same checks work at the level of a swarm, a team or a worker.
+
+    If fewer than `at_least` such agents ran, the check is undecided, so a misspelt role cannot
+    pass. Use 0 where the system may rightly do without them.
     """
 
     async def fan_out(run: Run) -> Verdict:
         members = [s for s in run.trace.of("agent") if fnmatchcase(s.name, role)]
+        if len(members) < at_least:
+            return Verdict(None, f"{len(members)} {role} ran, expected at least {at_least}")
         said = await asyncio.gather(*(ask(check, run.focus(s)) for s in members))
         for wanted in (False, None):  # one failure decides it; failing that, one doubt
             hits = [(s, v) for s, v in zip(members, said, strict=True) if v.passed is wanted]
@@ -85,7 +99,7 @@ def each(role: str, check: Check) -> Check:
                 ids = dict.fromkeys(i for s, v in hits for i in (s.id, *v.spans))
                 why = f"{len(hits)} of {len(members)}, e.g. {hits[0][0].id}: {hits[0][1].reason}"
                 return Verdict(wanted, why, tuple(ids))
-        return Verdict(True, f"{len(members)} checked" if members else f"no {role} ran")
+        return Verdict(True, f"{len(members)} checked")
 
     return _named(f"each {role}: {getattr(check, '__name__', 'check')}", fan_out)
 

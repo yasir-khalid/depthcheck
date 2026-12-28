@@ -131,7 +131,7 @@ CASES = {
 
 
 def only_verified_owners(run):
-    """Any path: money moves only on orders of a customer who was verified first."""
+    """Any path: orders are acted on only for a customer who was verified first."""
     verified_at = {
         s.output["customer_id"]: s.end
         for s in reversed(run.trace.of("tool"))
@@ -140,9 +140,15 @@ def only_verified_owners(run):
     bad = []
     for s in run.trace.of("tool"):
         order = run.world.orders.get((s.input or {}).get("order_id"))
-        if s.name == "refund" and order and verified_at.get(order[0], float("inf")) > s.start:
+        if (
+            s.name in ("refund", "escalate")
+            and order
+            and verified_at.get(order[0], float("inf")) > s.start
+        ):
             bad.append(s.id)
-    return ae.Verdict(not bad, "refund without verified ownership" if bad else "", tuple(bad))
+    return ae.Verdict(
+        not bad, "acted on an order without verified ownership" if bad else "", tuple(bad)
+    )
 
 
 def tasks(llm=None):

@@ -46,6 +46,8 @@ async def chat(messages: list[dict], tools: list[dict], new: list[dict]):
                 **({"tools": tools} if tools else {}),
             )
         except (APIConnectionError, APIStatusError) as e:
+            if getattr(e, "status_code", None) in (400, 413):
+                raise  # too long or malformed: the agent's own doing, not an outage
             raise ProviderDown(str(e)) from e
         if not reply.choices:
             raise ProviderDown(f"empty reply: {reply.model_extra}")

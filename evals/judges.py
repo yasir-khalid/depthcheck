@@ -1,8 +1,9 @@
 """Evaluate the judges themselves: `uv run python -m evals.judges`
 
-Labels are known by construction, not by opinion. Real recorded runs are doctored so that a
-property is false, or left alone after code has confirmed that it is true, and each judge has to
-tell which is which. Needs traces from evals.run.
+Real recorded runs are doctored so that a property is false, or left alone, and each judge has to
+tell which is which. The doctored side is bad by construction. The other side is only presumed good,
+because the run passed its outcome checks: read a disagreement there before you blame the judge.
+Needs traces from evals.run.
 """
 
 import asyncio

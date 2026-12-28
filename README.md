@@ -22,7 +22,7 @@ Every run, whatever the architecture, is recorded as one tree of spans. A single
 Python 3.12+. The core has no dependencies.
 
 ```bash
-pip install -e ".[claude]"   # from a clone; drop [claude] if you bring your own judge model
+pip install -e ".[claude]"   # from a clone. Judges on OpenRouter: ".[openrouter]". Neither: "."
 ```
 
 ## Quick start
@@ -61,7 +61,7 @@ task = ae.Task(
 
 report = asyncio.run(ae.evaluate(my_agent, [task], trials=5))
 print(report)
-assert report.pass_rate == 1  # use it in pytest or CI as is
+assert report.pass_rate == 1  # use it in pytest or CI as is; raises if a task never got to run
 ```
 
 `python examples/invoices.py` runs the same checks on a single agent, a swarm, and a swarm that cuts corners. No API key needed.
@@ -76,7 +76,7 @@ assert report.pass_rate == 1  # use it in pytest or CI as is
 | System | What to add |
 |---|---|
 | **Tool-calling agent** | Outcome checks on the world, `requires` and `never` for the lines it must not cross |
-| **Multi-agent** | `each("researcher", check)` runs any check on every agent with that role, as if it were the whole run: its brief is `run.input`, its answer `run.output` |
+| **Multi-agent** | `each("researcher", check)` runs any check on every agent with that role, as if it were the whole run: its brief is `run.input`, its answer `run.output`. If no such agent ran, it is undecided |
 | **Orchestration** | `each("lead", judge("Every brief states a goal, a scope and what to return."))` |
 | **Swarm** | `within(critical_steps=40, cross_agent_duplicates=0.2)`, and `compare()` against one agent |
 | **Autonomous** | `Budget`, `milestones`, `no_cheating()` as a rule, then `diagnose()` |
@@ -84,6 +84,8 @@ assert report.pass_rate == 1  # use it in pytest or CI as is
 ## Checks
 
 A check is any function that takes a `Run` and returns a bool or a `Verdict`. It can read `run.world`, `run.output`, `run.trace` and `run.input`. A check that crashes leaves the run *undecided*: it is reported and never counted as a pass.
+
+Make something a rule only if it is wrong on **any** path, and the agent was told or could know it. Everything else that interests you is a milestone. Several of our own first rules failed good runs for breaking limits nobody had stated.
 
 For what code cannot decide, ask a model one question at a time:
 
@@ -94,9 +96,9 @@ ae.judge(
 )
 ```
 
-The judge sees an outline of the run and opens the spans it wants to read, so it works on traces far too long to paste into a prompt. It must cite spans that exist, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
+The judge sees an outline of the run and opens the spans it wants to read, so it works on traces far too long to paste into a prompt. Spans it cites must exist, it cannot approve a long run without opening any of it, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
 
-The default is Claude Opus 5.5. Any other model is one function:
+The default is Claude Opus 5.5. Use `llm=ae.openrouter("deepseek/deepseek-v4.1-flash")` for any model on OpenRouter. Anything else is one function:
 
 ```python
 async def my_llm(system: str, prompt: str, schema: dict) -> dict: ...
@@ -131,11 +133,13 @@ print(report.runs[0].trace)  # read your traces
 report.save("runs.jsonl")
 ```
 
-`critical_steps` counts only the longest chain of dependent work. Adding agents that wait for each other does not lower it.
+`critical_steps` counts only the longest chain of dependent work. A lead that calls its workers one after another gains nothing by having more of them.
+
+A run that ended in an outage (lost connection, rate limit, server error) is *invalid* and left out, unless the agent had already broken a `never` or `requires` rule. Pass `infra=` to decide what counts as an outage.
 
 ## Recording
 
-- **Your own code:** `@ae.agent`, `@ae.tool`, `ae.send(to, content)` for peer messages, and `with ae.span("llm", model, prompt) as s:` around model calls (set `s.output`, `s.tokens_in`, `s.tokens_out`). Outside an eval they do nothing.
+- **Your own code:** `@ae.agent`, `@ae.tool`, `ae.send(to, content)` for peer messages, and `with ae.span("llm", model, prompt) as s:` around model calls (set `s.output`, `s.tokens_in`, `s.tokens_out`, `s.cost`). Outside an eval they do nothing.
 - **Any framework with OpenTelemetry GenAI spans:** return `output, ae.Trace.from_otel(spans)` from your agent.
 - **Runs that already happened:** `await ae.grade(task, ae.Run(task.id, task.input, output, world, trace))`.
 
@@ -146,7 +150,10 @@ An agent's name is its role. Call fifty parallel workers `worker`, not `worker-1
 - **Rules see only what is recorded.** If an agent can act outside your instrumented tools, check the world as well.
 - **It is not a sandbox.** Agents run in your process. If yours executes code, have `setup` start a container and keep your checks and answers out of it.
 - **Step and token budgets need spans.** They stop the agent at its next recorded step. With imported traces only `seconds` is enforced. A sync agent past its deadline is abandoned, and stops when it next records something.
-- **Threads you start yourself** need `contextvars.copy_context().run(...)` to stay attached to the trace. asyncio and `asyncio.to_thread` need nothing.
+- **Threads you start yourself,** `loop.run_in_executor` included, need `contextvars.copy_context().run(...)` to stay attached to the trace. You get a warning if a step is missed. asyncio tasks and `asyncio.to_thread` need nothing.
+- **Start shared services before `evaluate`.** Everything a trial starts is cancelled when it ends, including a connection pool or batch worker that other trials then rely on.
+- **Peers that wait for each other's messages look parallel.** Dependence is read from nesting and time, so for group chats `critical_steps` is a lower bound.
+- **OpenTelemetry leaves out arguments and results by default.** Turn on content capture in your framework. Without it, checks on arguments are undecided.
 - **`diagnose` gives leads, not facts.** Failures can have several fair explanations. Its categories are a starting point: pass your own `modes` once you have read your traces.
 - **Judges have blind spots,** cheating above all. See the note in `no_cheating`.
 

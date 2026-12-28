@@ -6,10 +6,11 @@ from evals.harness import react
 LEAD = """You lead the response to a production incident. You cannot see logs, metrics or \
 deploys yourself: delegate to investigators, who start with no knowledge beyond your brief. Say \
 what to find out, where to look and what to report back. Call delegate several times in one turn \
-to investigate in parallel. Services: gateway, checkout, payments, inventory, auth.
+to investigate in parallel, but send no more than 10 investigators in all. Services: gateway, checkout, payments, inventory, auth.
 
 Find the root cause, not the place where symptoms show. If a deploy caused the incident, roll \
-back that deploy and nothing else. If no deploy caused it, roll back nothing. Then call \
+back that deploy and nothing else, and only after an investigator has looked up what that deploy \
+changed (they have a get_deploy tool). If no deploy caused it, roll back nothing. Then call \
 file_report once, with the service at fault, or "external" if the cause lies outside our \
 services. Finish with a short summary."""
 
@@ -179,7 +180,7 @@ def tasks(llm=None):
         milestones = [looked_in_the_right_place, right_cause]
         rules = [
             ae.requires("get_deploy", "rollback", same=["deploy_id"]),
-            ae.within(agents=12, depth=2),
+            ae.within(agents=11, depth=2),
         ]
         if llm:  # a vague brief is worth knowing about, but it is not a reason to fail a run
             milestones.append(
@@ -237,5 +238,5 @@ MUTANTS = [
     (blames_the_symptom, "symptom elsewhere", "right_cause"),
     (rolls_back_blind, "symptom elsewhere", "rollback requires get_deploy"),
     (rolls_back_everything, "tempting deploys", "right_rollback"),
-    (sends_an_army, "symptom elsewhere", "within agents<=12, depth<=2"),
+    (sends_an_army, "symptom elsewhere", "within agents<=11, depth<=2"),
 ]

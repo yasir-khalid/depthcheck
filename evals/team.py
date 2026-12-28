@@ -28,7 +28,8 @@ DOCS = {
     "patents-faq": "FAQ. Does Norvane hold patents? We protect our work in several ways. We do not "
     "disclose the number of patents we hold.",
     "plant-gdansk": "Norvane opened its second plant in Gdansk on 9 September 2024. It employs 85 "
-    "of the company's staff. Headquarters remain in Bergen.",
+    "of the company's employees at the end of 2024, excluding contractors. Headquarters remain in "
+    "Bergen.",
 }
 
 RESEARCHER = """You are a researcher on a team. Answer the one question you are given, using only \
@@ -63,7 +64,10 @@ async def read_doc(world: Library, doc_id: str):
 @ae.tool
 async def submit(world: Library, answers_json: str):
     """Submit the team's final answers as a JSON object."""
-    world.submitted.append(json.loads(answers_json))
+    answers = json.loads(answers_json)
+    if not isinstance(answers, dict):
+        raise ValueError("answers must be a JSON object")
+    world.submitted.append(answers)
     return "submitted"
 
 
@@ -121,7 +125,7 @@ def same(got, want):
             return False
     if want is None:
         return got is None
-    return str(got).strip().lower() == want.lower()
+    return str(got).split(",")[0].strip().lower() == want.lower()  # "Bergen, Norway" is right
 
 
 def looked_it_up(run):
@@ -144,7 +148,8 @@ def tasks(llm=None):
             return ae.Verdict(not wrong, f"wrong: {wrong}")
 
         async def reference(_, world):
-            await read_doc(world, "careers")
+            with ae.span("agent", "researcher"):
+                await read_doc(world, "careers")
             await submit(world, json.dumps(answers))
 
         rules = [

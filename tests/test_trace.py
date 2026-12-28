@@ -269,3 +269,65 @@ def test_from_otlp_json():
     data = json.loads(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [row]}]}]}))
     s = Trace.from_otel(data).spans[0]
     assert (s.kind, s.tokens_out, s.error, s.parent) == ("llm", 42, "bad", None)
+
+
+def test_the_world_is_never_recorded_whatever_it_is_called():
+    @tool
+    async def peek(shop, order):
+        pass
+
+    async def a(_, world):
+        await peek(world, 7)
+        with pytest.raises(TypeError):
+            await peek(world)
+
+    run = asyncio.run(record(a, setup=lambda: {"answer": "secret"}))
+    good, bad = run.trace.of("tool")
+    assert good.input == {"order": 7} and bad.input["args"] == ["<world>"]
+
+
+def test_a_step_in_a_detached_thread_is_reported():
+    @tool
+    def hidden():
+        pass
+
+    async def a(_, world):
+        await asyncio.get_running_loop().run_in_executor(None, hidden)
+
+    with pytest.warns(UserWarning, match="not recorded"):
+        asyncio.run(record(a))
+
+
+def test_a_callable_object_is_awaited_before_it_counts_as_done():
+    class Verify:
+        async def __call__(self, order):
+            raise ValueError("denied")
+
+    async def a(_, world):
+        with pytest.raises(ValueError):
+            await tool(Verify())(1)
+
+    s = asyncio.run(record(a)).trace.of("tool")[0]
+    assert s.name == "Verify" and "denied" in s.error
+
+
+def test_work_that_refuses_to_stop_fails_the_run(monkeypatch):
+    from agenticevals import core
+
+    real = asyncio.wait
+    monkeypatch.setattr(
+        core.asyncio, "wait", lambda ts, timeout=None: real(ts, timeout=min(timeout or 9, 0.1))
+    )
+
+    async def stubborn():
+        for _ in range(5):
+            try:
+                await asyncio.sleep(0.1)
+            except asyncio.CancelledError:
+                pass
+
+    async def a(_, world):
+        a.task = asyncio.create_task(stubborn())
+        await asyncio.sleep(0)
+
+    assert "would not stop" in asyncio.run(record(a)).error

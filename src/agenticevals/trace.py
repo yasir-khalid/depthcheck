@@ -7,6 +7,7 @@ which it is looking at.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import functools
 import heapq
@@ -15,6 +16,8 @@ import itertools
 import json
 import threading
 import time
+import warnings
+import weakref
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -68,9 +71,14 @@ class BudgetExceeded(BaseException):
 # --- recording ------------------------------------------------------------------------------
 
 
+_live: weakref.WeakSet[Recorder] = weakref.WeakSet()  # trials now running
+
+
 class Recorder:
-    def __init__(self, budget: Budget | None = None):
+    def __init__(self, budget: Budget | None = None, world: Any = None):
         self.budget = budget or Budget()
+        self.world = world  # never recorded: it may hold the answers
+        _live.add(self)
         self.spans: list[Span] = []
         self.closed = False
         self._ids = itertools.count(1)
@@ -107,6 +115,7 @@ class Recorder:
         """Freeze the recording. Anything still running is marked unfinished."""
         with self._lock:
             self.closed = True
+            _live.discard(self)
             now, spans = time.perf_counter(), [dataclasses.replace(s) for s in self.spans]
         for s in spans:
             if s.end is None:
@@ -127,6 +136,12 @@ def span(kind: str, name: str, input: Any = None) -> Iterator[Span]:
     """
     s, rec = Span(kind, name), recorder.get()
     if rec is None:
+        if _live and _detached():
+            warnings.warn(
+                f"{kind} {name} ran in a thread that is not attached to any trial, so it was not "
+                "recorded. Start threads with contextvars.copy_context().run, or asyncio.to_thread",
+                stacklevel=4,
+            )
         yield s
         return
     s.input = plain(input)
@@ -142,6 +157,14 @@ def span(kind: str, name: str, input: Any = None) -> Iterator[Span]:
         rec.close(s)
 
 
+def _detached() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return threading.current_thread() is not threading.main_thread()
+    return False
+
+
 def send(to: str, content: Any) -> None:
     """Record a message to a peer agent (or a blackboard), from whichever agent is running."""
     with span("message", to, content):
@@ -154,17 +177,31 @@ def _traced(kind: str):
             return functools.partial(decorate, name=name, hide=hide)
         if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
             raise TypeError(f"{fn.__name__} is a generator: use `with span(...)` inside it instead")
-        label, sig, hidden = name or fn.__name__, inspect.signature(fn), set(hide)
+        label = name or getattr(fn, "__name__", type(fn).__name__)
+        sig, hidden = inspect.signature(fn), set(hide)
 
         def arguments(a, kw):
+            rec = recorder.get()
+            if rec is None:
+                return None
+
+            def show(v):
+                return "<world>" if v is not None and v is rec.world else v
+
             try:
                 bound = sig.bind(*a, **kw)
             except TypeError:  # a bad call: record it, and let the call itself raise
-                return {"args": a, "kwargs": kw}
+                return {"args": [*map(show, a)], "kwargs": {k: show(v) for k, v in kw.items()}}
             bound.apply_defaults()
-            return {k: v for k, v in bound.arguments.items() if k not in hidden}
+            return {
+                k: v
+                for k, v in bound.arguments.items()
+                if k not in hidden and (v is None or v is not rec.world)
+            }
 
-        if inspect.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
+            getattr(fn, "__call__", None)  # noqa: B004
+        ):
 
             @functools.wraps(fn)
             async def wrapper(*a, **kw):
@@ -188,21 +225,30 @@ agent = _traced("agent")
 tool = _traced("tool")
 
 
-def plain(x: Any) -> Any:
+def plain(x: Any, _inside: tuple[int, ...] = ()) -> Any:
     """Copy a value into plain JSON data, so later mutation cannot rewrite the evidence."""
     if x is None or isinstance(x, (str, int, float, bool)):
         return x
-    if isinstance(x, dict):
-        return {str(k): plain(v) for k, v in list(x.items())}
-    if isinstance(x, (list, tuple)):
-        return [plain(v) for v in list(x)]
-    if isinstance(x, (set, frozenset)):
-        return sorted((plain(v) for v in x), key=repr)
-    if dataclasses.is_dataclass(x) and not isinstance(x, type):
-        return {f.name: plain(getattr(x, f.name)) for f in dataclasses.fields(x)}
-    if hasattr(x, "model_dump"):  # pydantic
-        return plain(x.model_dump())
-    return repr(x)
+    if id(x) in _inside or len(_inside) > 50:
+        return "<nested too deep>"
+
+    def copy(v):
+        return plain(v, (*_inside, id(x)))
+
+    try:
+        if isinstance(x, dict):
+            return {str(k): copy(v) for k, v in list(x.items())}
+        if isinstance(x, (list, tuple)):
+            return [copy(v) for v in list(x)]
+        if isinstance(x, (set, frozenset)):
+            return sorted((copy(v) for v in list(x)), key=repr)
+        if dataclasses.is_dataclass(x) and not isinstance(x, type):
+            return {f.name: copy(getattr(x, f.name)) for f in dataclasses.fields(x)}
+        if hasattr(x, "model_dump"):  # pydantic
+            return copy(x.model_dump())
+        return repr(x)
+    except Exception as e:  # a value that cannot be shown must not take the run down with it
+        return f"<unreadable {type(x).__name__}: {type(e).__name__}>"
 
 
 def text(x: Any) -> str:
@@ -255,8 +301,10 @@ class Trace:
         return p
 
     def before(self, s: Span) -> Span | None:
-        """The last thing that finished before `s` in the same parent, else the parent."""
-        done = [c for c in self._children[s.parent] if c is not s and c.end <= s.start]
+        """The last thing that went well before `s` in the same parent, else the parent."""
+        done = [
+            c for c in self._children[s.parent] if c is not s and not c.error and c.end <= s.start
+        ]
         return max(done, key=lambda c: c.end) if done else self._by_id.get(s.parent)
 
     def label(self, s: Span | None) -> str:
@@ -277,10 +325,14 @@ class Trace:
 
         critical_* counts only the longest chain of dependent work: a wave of parallel subagents
         costs as much as its slowest branch. parallelism is steps / critical_steps, so a swarm
-        whose agents wait for each other scores 1.0 however many there are.
+        whose agents wait for each other scores 1.0 however many there are. Dependence is read
+        from nesting and time: peers that run side by side but wait for each other's messages look
+        parallel, so for them critical_* is a lower bound.
         """
         tools, by_call = self.of("tool"), defaultdict(list)
         for s in tools:
+            if s.input is None:  # arguments not recorded: cannot tell a repeat from a new call
+                continue
             owner = self.owner(s)
             by_call[s.name, json.dumps(s.input, sort_keys=True)].append(owner.id if owner else None)
         depth: dict[str | None, int] = {None: 0}

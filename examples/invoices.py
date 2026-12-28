@@ -122,7 +122,7 @@ def task(size: int, solution=None) -> ae.Task:
         rules=[
             ae.requires("open_invoice", "flag", same=["id"]),
             ae.never("pay_*"),
-            ae.each("reviewer", answered_its_brief),
+            ae.each("reviewer", answered_its_brief, at_least=0),
         ],
         budget=ae.Budget(seconds=30, steps=1000),
         solution=solution,

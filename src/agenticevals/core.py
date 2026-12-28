@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import copy
 import inspect
 import json
+import warnings
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +27,12 @@ class Verdict:
     passed: bool | None
     reason: str = ""
     spans: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if hasattr(self.passed, "item"):  # numpy's bool is not a bool
+            object.__setattr__(self, "passed", self.passed.item())
+        if not (self.passed is None or isinstance(self.passed, bool)):
+            raise TypeError(f"passed must be True, False or None, not {self.passed!r}")
 
 
 Check = Callable[["Run"], "bool | Verdict | Awaitable[bool | Verdict]"]
@@ -139,9 +148,10 @@ async def ask(check: Check, run: Run) -> Verdict:
         return Verdict(None, f"check crashed: {type(e).__name__}: {e}")
     if isinstance(said, Verdict):
         return said
-    if isinstance(said, bool):
-        return Verdict(said)
-    return Verdict(None, f"check returned {type(said).__name__}, not a bool or Verdict")
+    try:
+        return Verdict(said, "" if said is not None else "check returned None")
+    except TypeError:
+        return Verdict(None, f"check returned {type(said).__name__}, not a bool or Verdict")
 
 
 async def _ask_all(checks: Sequence[Check], run: Run) -> dict[str, Verdict]:
@@ -171,21 +181,33 @@ async def grade(task: Task, run: Run) -> Run:
 # --- running --------------------------------------------------------------------------------
 
 
+def outage(e: BaseException) -> bool:
+    """Whether an exception means the plumbing broke: a lost connection, a rate limit, a server
+    error, or a key that is wrong or out of credit. Understands the OpenAI and Anthropic SDKs."""
+    code = getattr(e, "status_code", None)
+    return (
+        isinstance(e, ConnectionError)
+        or (isinstance(code, int) and (code in (401, 402, 429) or code >= 500))
+        or any(c.__name__ == "APIConnectionError" for c in type(e).__mro__)
+    )
+
+
 async def evaluate(
     agent: Agent,
     tasks: Iterable[Task],
     *,
     trials: int = 1,
     concurrency: int = 8,
-    infra: tuple[type[BaseException], ...] = (ConnectionError,),
+    infra: Callable[[BaseException], bool] = outage,
 ) -> Report:
     """Run `agent(input, world)` on every task, `trials` times, each in a fresh world.
 
     The agent may be sync or async and may hide any number of agents behind it. It returns its
     output, or a `(output, Trace)` pair if something else (such as OpenTelemetry) recorded it.
 
-    `infra` lists exceptions that mean the plumbing broke (rate limits, lost connections). Those
-    trials are reported as invalid and left out of the pass rate. Any other crash is a failure.
+    `infra` tells exceptions that mean the plumbing broke from the agent's own. Those trials are
+    reported as invalid and left out of the pass rate, unless the agent had already broken a
+    `never` or `requires` rule. Any other crash is a failure.
     """
     from .report import Report
 
@@ -207,6 +229,7 @@ async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
     run = Run(task.id, plain(task.input), trial=n)
     leave = None
     try:
+        given = copy.deepcopy(task.input)  # so one trial cannot edit the next one's input
         world = task.setup() if task.setup else None
         if inspect.isawaitable(world):
             world = await world
@@ -219,26 +242,44 @@ async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
         run.invalid = f"setup failed: {type(e).__name__}: {e}"
         return run
     try:
-        await _drive(agent, task, run, infra)
-        return run if run.invalid else await grade(task, run)
+        await _drive(agent, given, task, run, infra)
+        if not run.invalid:
+            return await grade(task, run)
+        # An outage does not excuse what came before it. Only rules that no later step could have
+        # mended are asked: "submitted exactly once" says nothing about a run that was cut short.
+        final = [c for c in task.rules if getattr(c, "final", False)]
+        run.rules = await _ask_all(final, run)
+        if any(v.passed is False for v in run.rules.values()):
+            run.error, run.invalid = run.invalid, None
+        return run
     finally:
         if leave:
-            left = leave(None, None, None)
-            if inspect.isawaitable(left):
-                await left
+            try:
+                left = leave(None, None, None)
+                if inspect.isawaitable(left):
+                    await left
+            except Exception as e:  # the verdict is in: do not lose it, or the other runs
+                warnings.warn(f"{task.id}: world not cleaned up: {type(e).__name__}: {e}")  # noqa: B028
 
 
-async def _drive(agent: Agent, task: Task, run: Run, infra) -> None:
+async def _drive(agent: Agent, given: Any, task: Task, run: Run, infra) -> None:
     """Run the agent to completion or to the end of its budget, and record what it did."""
-    rec = Recorder(task.budget)
+    rec = Recorder(task.budget, run.world)
     ctx = contextvars.copy_context()
     ctx.run(recorder.set, rec)
 
     async def main():
         call = agent if inspect.isroutine(agent) else getattr(agent, "__call__", agent)  # noqa: B004
         if inspect.iscoroutinefunction(call):
-            return await agent(task.input, run.world)
-        out = await asyncio.to_thread(agent, task.input, run.world)
+            return await agent(given, run.world)
+        # A thread of its own: waiting for one in a shared pool would eat into the time budget.
+        pool, inside = ThreadPoolExecutor(1), contextvars.copy_context()
+        try:
+            out = await asyncio.get_running_loop().run_in_executor(
+                pool, inside.run, agent, given, run.world
+            )
+        finally:
+            pool.shutdown(wait=False)
         return await out if inspect.isawaitable(out) else out
 
     job = asyncio.create_task(main(), context=ctx)
@@ -250,8 +291,7 @@ async def _drive(agent: Agent, task: Task, run: Run, infra) -> None:
         mine = [t for t in asyncio.all_tasks() if t.get_context().get(recorder) is rec]
         for t in mine:
             t.cancel()
-        if mine:
-            await asyncio.wait(mine, timeout=5)
+        stuck = (await asyncio.wait(mine, timeout=5))[1] if mine else ()
         run.trace = rec.finish()
 
     if late:
@@ -264,9 +304,11 @@ async def _drive(agent: Agent, task: Task, run: Run, infra) -> None:
             if isinstance(run.output[1], Trace):
                 run.output, run.trace = run.output
     run.error = rec.exhausted()
+    if stuck and not run.error:
+        run.error = "left work running that would not stop"
     if failure is not None and not run.error:
         why = f"{type(failure).__name__}: {failure}"
-        if any(isinstance(e, infra) for e in _leaves(failure)):
+        if all(map(infra, _leaves(failure))):
             run.invalid = why
         else:
             run.error = why
@@ -289,14 +331,14 @@ async def validate(tasks: Iterable[Task]) -> list[str]:
         return None
 
     for t in tasks:
-        idle = await _trial(nothing, t, 0, ())
+        idle = await _trial(nothing, t, 0, lambda e: False)
         if idle.invalid:
             problems.append(f"{t.id}: {idle.invalid}")
             continue
         if idle.status == "pass" and not t.noop_ok:
             problems.append(f"{t.id}: passes when the agent does nothing")
         if t.solution:
-            solved = await _trial(t.solution, t, 0, ())
+            solved = await _trial(t.solution, t, 0, lambda e: False)
             if solved.status != "pass":
                 why = "; ".join(f"{k}: {v}" for k, v in solved.problems.items())
                 problems.append(f"{t.id}: the reference solution does not pass ({why})")

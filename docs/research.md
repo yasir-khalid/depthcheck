@@ -58,7 +58,7 @@ Use Inspect or Harbor if you need managed sandboxes or public benchmarks. An `ag
 
 - **Undecided is a result.** It is never a pass, and never quietly dropped.
 - **Harness failures are kept apart** from agent failures and left out of the score, visibly.
-- **The interval accounts for clustering.** 100 trials of 5 tasks are not 500 independent facts.
+- **The interval accounts for clustering.** 100 trials of 5 tasks are not 500 independent facts. The sample size is shrunk by how much tasks differ, and by how few tasks there are to judge that from (Korn and Graubard).
 - **Everything the agent started is cancelled before grading,** so a leftover background agent cannot change the world while it is being checked.
 - **Budgets raise a `BaseException`,** which an agent's own `except Exception` retry loop cannot swallow.
 

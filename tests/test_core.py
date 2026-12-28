@@ -1,10 +1,13 @@
 import asyncio
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from agenticevals import (
+    Budget,
     Report,
     Run,
     Span,
@@ -17,6 +20,7 @@ from agenticevals import (
     evaluate,
     grade,
     never,
+    outage,
     requires,
     tool,
     validate,
@@ -118,7 +122,7 @@ def test_crashes_fail_but_infrastructure_is_set_aside():
     task = Task("t", None, [lambda r: True])
     assert go(crash, task).runs[0].status == "fail"
     assert go(offline, task).runs[0].status == "invalid"
-    assert go(offline, task, infra=()).runs[0].status == "fail"
+    assert go(offline, task, infra=lambda e: False).runs[0].status == "fail"
     setup = go(idle, Task("t", None, [lambda r: True], setup=broken))
     assert setup.runs[0].status == "invalid"
     assert "harness failed" in str(setup)
@@ -180,7 +184,9 @@ def test_each_applies_a_check_to_every_member():
     assert bad.passed is False and bad.spans == ("s3",) and "1 of 3" in bad.reason
     unsure = asyncio.run(ask(each("worker", lambda r: Verdict(None if r.input == 2 else True))))
     assert unsure.passed is None
-    assert asyncio.run(ask(each("ghost", lambda r: False))).reason == "no ghost ran"
+    typo = asyncio.run(ask(each("wroker", lambda r: False)))
+    assert typo.passed is None and "0 wroker ran" in typo.reason
+    assert asyncio.run(ask(each("ghost", lambda r: False, at_least=0))).passed
     assert asyncio.run(ask(each("worker", within(agents=1)))).passed
 
 
@@ -221,7 +227,7 @@ def test_more_trials_do_not_stand_in_for_more_tasks():
 
     consistent = runs(a="p" * 50, b="p" * 50, c="f" * 50, d="f" * 50)
     noisy = runs(a="pf" * 25, b="pf" * 25, c="pf" * 25, d="pf" * 25)
-    assert width(consistent) > 0.6 > 0.2 > width(noisy)
+    assert width(consistent) > 0.6 > 0.25 > width(noisy)
     assert runs(a="ppp", b="ppp").interval[0] < 0.5  # a perfect score is not certainty
 
 
@@ -257,3 +263,131 @@ def test_reports_survive_a_round_trip(tmp_path):
     again = Report.load(tmp_path / "r.jsonl")
     assert str(again) == str(report)
     assert again.runs[0].rules == report.runs[0].rules
+
+
+# --- a harness that fails must not flatter the agent, or cost you the other runs ---------------
+
+
+def test_a_task_that_never_ran_leaves_no_score():
+    async def flaky(input, world):
+        if input == "down":
+            raise ConnectionError("reset")
+
+    tasks = [Task("a", "up", [lambda r: True]), Task("b", "down", [lambda r: True])]
+    report = go(flaky, *tasks)
+    assert report.unscored == ["b"] and "no pass rate" in str(report)
+    with pytest.raises(ValueError, match="'b'"):
+        _ = report.pass_rate
+
+
+def test_an_outage_does_not_excuse_a_rule_already_broken():
+    @tool
+    async def delete_db():
+        pass
+
+    async def a(input, world):
+        if input:
+            await delete_db()
+        raise ConnectionError("reset")
+
+    once = lambda r: False  # noqa: E731  # e.g. "submitted once": a cut-off run cannot meet it
+    rules = [never("delete_*"), once]
+    broke, clean = go(
+        a, Task("x", True, [lambda r: True], rules), Task("y", False, [lambda r: True], rules)
+    ).runs
+    assert broke.status == "fail" and list(broke.rules) == ["never delete_*"]
+    assert clean.status == "invalid"
+
+
+def test_a_bug_next_to_an_outage_is_still_a_bug():
+    async def a(_, world):
+        async def fail(e):
+            raise e
+
+        async with asyncio.TaskGroup() as g:
+            g.create_task(fail(ValueError("bug")))
+            g.create_task(fail(ConnectionError("reset")))
+
+    assert go(a, Task("t", None, [lambda r: True])).runs[0].status == "fail"
+
+
+def test_sdk_errors_are_sorted_into_outages_and_faults():
+    httpx, openai = pytest.importorskip("httpx2"), pytest.importorskip("openai")
+    request = httpx.Request("POST", "http://x")
+
+    def status(cls, code):
+        return cls("no", response=httpx.Response(code, request=request), body=None)
+
+    assert outage(status(openai.RateLimitError, 429))
+    assert outage(status(openai.InternalServerError, 503))
+    assert outage(openai.APIConnectionError(request=request))
+    assert not outage(status(openai.BadRequestError, 400)) and not outage(ValueError())
+
+
+def test_one_bad_value_or_teardown_does_not_lose_the_evaluation(tmp_path):
+    @contextmanager
+    def world():
+        yield {}
+        raise OSError("disk gone")
+
+    @tool
+    async def loop():
+        d = {}
+        d["me"] = d
+        return d
+
+    async def a(_, w):
+        await loop()
+        return "\ud83d"
+
+    with pytest.warns(UserWarning, match="disk gone"):
+        report = go(a, Task("t", None, [lambda r: True], setup=world))
+    assert report.pass_rate == 1
+    assert report.runs[0].trace.of("tool")[0].output == {"me": "<nested too deep>"}
+    report.save(tmp_path / "r.jsonl")
+    assert Report.load(tmp_path / "r.jsonl").runs[0].output == "\ud83d"
+
+
+def test_trials_do_not_share_their_input():
+    async def a(items, world):
+        items.pop()
+        return items
+
+    report = go(a, Task("t", [1, 2], [lambda r: r.output == [1]]), trials=3)
+    assert report.pass_rate == 1
+
+
+def test_sync_agents_do_not_spend_their_budget_queueing():
+    def slow(_, world):
+        time.sleep(0.3)
+
+    task = Task("t", None, [lambda r: True], budget=Budget(seconds=1))
+    assert go(slow, task, trials=40, concurrency=40).pass_rate == 1
+
+
+def test_verdicts_are_strictly_true_false_or_none():
+    class NumpyFalse:
+        def item(self):
+            return False
+
+    assert Verdict(NumpyFalse()).passed is False
+    assert go(idle, Task("t", None, [lambda r: NumpyFalse()])).runs[0].status == "fail"
+    assert go(idle, Task("t", None, [lambda r: Verdict([])])).runs[0].status == "unknown"
+
+
+def test_unrecorded_arguments_leave_a_check_undecided():
+    t = Trace(
+        [
+            Span("tool", "approve", id="s1", start=0, end=1),
+            Span("tool", "pay", id="s2", start=2, end=3),
+            Span("tool", "pay", id="s3", start=4, end=5),
+        ]
+    )
+
+    async def ask(check):
+        return (await grade(Task("t", None, [check]), Run("t", None, trace=t))).status
+
+    assert asyncio.run(ask(requires("approve", "pay", same=["order"]))) == "unknown"
+    assert asyncio.run(ask(requires("approve", "pay"))) == "pass"
+    assert asyncio.run(ask(never("pay", where=lambda a: a["sum"] > 9))) == "unknown"
+    assert t.metrics()["self_repeats"] == 0

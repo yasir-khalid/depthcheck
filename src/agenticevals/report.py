@@ -29,22 +29,31 @@ class Report:
                 out[r.task].append(r)
         return dict(out)
 
+    @property
+    def unscored(self) -> list[str]:
+        """Tasks the harness spoiled every trial of."""
+        return [t for t in dict.fromkeys(r.task for r in self.runs) if t not in self.by_task]
+
     def count(self, status: str) -> int:
         return sum(r.status == status for r in self.runs)
 
     @property
     def pass_rate(self) -> float:
-        """Mean over tasks of the share of valid trials that passed. Undecided is not a pass."""
-        if not self.by_task:
-            raise ValueError("no valid runs to score")
+        """Mean over tasks of the share of valid trials that passed. Undecided is not a pass.
+
+        Raises if a task has no valid trial at all: a suite that mostly did not run has no score.
+        """
+        if self.unscored or not self.runs:
+            raise ValueError(f"no valid runs to score for {self.unscored or 'any task'}")
         return mean(_rate(rs) for rs in self.by_task.values())
 
     @property
     def interval(self) -> tuple[float, float]:
         """95% Wilson interval for the pass rate.
 
-        Trials of one task are not independent evidence, so the sample size is shrunk to match
-        how much tasks differ: 5 tasks run 100 times are still mostly 5 tasks.
+        Trials of one task are not independent evidence, so the sample size is shrunk to match how
+        much tasks differ, and again because a few tasks say little about how much tasks differ
+        (Korn and Graubard's method for clustered samples). With one task it covers that task only.
         """
         rates = [_rate(rs) for rs in self.by_task.values()]
         p, runs, tasks = self.pass_rate, sum(map(len, self.by_task.values())), len(rates)
@@ -52,7 +61,7 @@ class Report:
         if tasks > 1:
             spread = variance(rates) / tasks
             n = p * (1 - p) / spread if spread else (tasks if p in (0, 1) else runs)
-            n = min(max(n, tasks), runs)
+            n = min(max(min(n, runs) * (1.96 / _t95(tasks - 1)) ** 2, tasks), runs)
         z = 1.96
         mid, half = p + z * z / (2 * n), z * sqrt(p * (1 - p) / n + z * z / (4 * n * n))
         scale = 1 + z * z / n
@@ -98,12 +107,12 @@ class Report:
 
     def save(self, path: str | Path) -> None:
         """One run per line, with its full trace. Worlds are not saved."""
-        with Path(path).open("w") as f:
+        with Path(path).open("w", encoding="utf-8", errors="backslashreplace") as f:
             f.writelines(json.dumps(r.to_dict(), ensure_ascii=False) + "\n" for r in self.runs)
 
     @classmethod
     def load(cls, path: str | Path) -> Report:
-        with Path(path).open() as f:
+        with Path(path).open(encoding="utf-8") as f:
             return cls([Run.from_dict(json.loads(line)) for line in f])
 
     def __str__(self) -> str:
@@ -116,7 +125,9 @@ class Report:
             passed = f"{sum(map(_ok, rs))}/{len(rs)}"
             out.append(f"{task:<{width}}  {passed:>6}  {f'{mean(done):.0%}' if done else '-':>8}")
         out.append("")
-        if self.by_task:
+        if self.by_task and self.unscored:
+            out.append(f"no pass rate: no valid trial of {', '.join(self.unscored)}")
+        elif self.by_task:
             low, high = self.interval
             line = f"pass rate {self.pass_rate:.0%} (95% interval {low:.0%} to {high:.0%})"
             k = min(map(len, self.by_task.values()))
@@ -135,6 +146,8 @@ class Report:
             out.append(f"! {n} reached the goal but broke a rule")
         if n := self.count("invalid"):
             out.append(f"! {n} invalid, left out: the harness failed, not the agent")
+        if n := sum(r.status in ("pass", "unknown") and not r.trace.spans for r in self.runs):
+            out.append(f"! {n} recorded no steps, so rules had nothing to look at")
         why = defaultdict(list)
         for r in self.runs:
             for problem, detail in r.problems.items():
@@ -149,6 +162,12 @@ class Report:
 
 def _ok(run: Run) -> bool:
     return run.status == "pass"
+
+
+def _t95(df: int) -> float:
+    """Two-sided 95% point of Student's t."""
+    exact = (12.71, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
+    return exact[df - 1] if df <= len(exact) else 1.96 + 2.5 / df
 
 
 def _rate(runs: list[Run]) -> float:
