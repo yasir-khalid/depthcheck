@@ -10,6 +10,11 @@ Matching an agent's tool calls against an expected list fails every good solutio
 | **rules** | Did anything happen that is wrong on *any* path? | One broken rule fails the run |
 | **milestones** | How far did it get? | Partial credit, never decides |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
+  <img src="docs/img/how-it-works-light.svg" alt="A task builds a fresh world. Your agents act on it and are recorded as a trace. Outcome, rules and milestones grade the result as pass, fail, undecided or invalid.">
+</picture>
+
 Every run, whatever the architecture, is recorded as one tree of spans. A single agent is a swarm of one, so the same checks work at every level.
 
 ## Install
@@ -63,6 +68,11 @@ assert report.pass_rate == 1  # use it in pytest or CI as is
 
 ## Evaluating at each level
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/one-trace-dark.svg">
+  <img src="docs/img/one-trace-light.svg" alt="A swarm run on a timeline: a lead delegates to three workers and merges. The longest dependent chain is the critical path, and each() narrows a check to one worker.">
+</picture>
+
 | System | What to add |
 |---|---|
 | **Tool-calling agent** | Outcome checks on the world, `requires` and `never` for the lines it must not cross |
@@ -93,6 +103,11 @@ async def my_llm(system: str, prompt: str, schema: dict) -> dict: ...
 ```
 
 ## Trust the eval before the score
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/loop-dark.svg">
+  <img src="docs/img/loop-light.svg" alt="Validate the tasks, evaluate, diagnose failures, compare. Go back to fix the agent, or to fix the eval when the eval was wrong.">
+</picture>
 
 ```python
 await ae.validate(tasks)  # doing nothing must fail, the reference solution must pass

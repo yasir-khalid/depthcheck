@@ -5,7 +5,19 @@ from threading import Thread
 
 import pytest
 
-from agenticevals import Report, Run, Span, Task, Trace, Verdict, claude, diagnose, grade, judge
+from agenticevals import (
+    Report,
+    Run,
+    Span,
+    Task,
+    Trace,
+    Verdict,
+    claude,
+    diagnose,
+    grade,
+    judge,
+    openrouter,
+)
 
 
 def reply(action="answer", **kw):
@@ -94,45 +106,89 @@ def test_a_failed_diagnosis_does_not_invent_a_cause(run):
     assert run.cause.mode == "undiagnosed" and not Report([run]).transitions()
 
 
-def test_claude_adapter_speaks_the_api(run, monkeypatch):
-    """The real SDK against a local server: checks the request, and how a refusal is handled."""
-    seen, stops = [], ["end_turn", "refusal"]
+@pytest.fixture
+def serve():
+    """A local model API that sends the given replies in turn and records what it was asked."""
+    servers = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            seen.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
-            body = json.dumps(
-                {
-                    "id": "msg_1",
-                    "type": "message",
-                    "role": "assistant",
-                    "model": "claude-opus-5-5",
-                    "content": [{"type": "text", "text": json.dumps(reply())}],
-                    "stop_reason": stops.pop(0),
-                    "stop_sequence": None,
-                    "usage": {"input_tokens": 1, "output_tokens": 1},
-                }
-            ).encode()
-            self.send_response(200)
-            self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    def start(*replies):
+        seen, todo = [], list(replies)
 
-        def log_message(self, *a):
-            pass
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
+                body = json.dumps(todo.pop(0)).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+            def log_message(self, *a):
+                pass
+
+        servers.append(HTTPServer(("127.0.0.1", 0), Handler))
+        Thread(target=servers[-1].serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{servers[-1].server_port}", seen
+
+    yield start
+    for s in servers:
+        s.shutdown()
+
+
+def test_claude_adapter_speaks_the_api(run, monkeypatch, serve):
+    def message(stop):
+        return {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": json.dumps(reply())}],
+            "stop_reason": stop,
+            "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+
+    url, seen = serve(message("end_turn"), message("refusal"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    try:
-        check = judge("ok", llm=claude())
-        assert verdict(check, run).passed is True
-        refused = verdict(check, run)
-    finally:
-        server.shutdown()
+    check = judge("ok", llm=claude())
+    assert verdict(check, run).passed is True
+    refused = verdict(check, run)
     assert refused.passed is None and "refusal" in refused.reason
     config = seen[0]["output_config"]
     assert config["effort"] == "high" and config["format"]["type"] == "json_schema"
     assert config["format"]["schema"]["additionalProperties"] is False
+
+
+def test_openrouter_adapter_retries_and_never_uses_a_cut_reply(run, monkeypatch, serve):
+    def completion(content, finish="stop"):
+        choice = {
+            "index": 0,
+            "finish_reason": finish,
+            "message": {"role": "assistant", "content": content},
+        }
+        return {"id": "1", "object": "chat.completion", "created": 0, "model": "m"} | {
+            "choices": [choice]
+        }
+
+    good = json.dumps(reply())
+    url, seen = serve(
+        *(completion("{not json"), completion(good, "length"), completion(good)),
+        *[completion(good, "length")] * 3,
+    )
+    monkeypatch.setenv("OPENROUTER_BASE_URL", url)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    check = judge("ok", llm=openrouter("some/model"))
+    assert verdict(check, run).passed is True and len(seen) == 3
+    cut = verdict(check, run)
+    assert cut.passed is None and "length" in cut.reason
+    assert seen[0]["model"] == "some/model"
+    assert seen[0]["provider"] == {"require_parameters": True}
+    assert seen[0]["response_format"]["json_schema"]["strict"] is True
+
+
+def test_a_judge_that_names_a_missing_span_is_asked_again(run):
+    llm = scripted(reply(cite=["s99"]), reply(cite=["s4"]))
+    assert verdict(judge("ok", llm=llm), run).spans == ("s4",)
+    assert "do not exist: ['s99']" in llm.prompts[1]

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 292" width="960" height="292" role="img" aria-label="The loop: validate the tasks, run, diagnose failures, change one thing, compare">
+<defs>
+<marker id="soft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa7b4"/></marker>
+<marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7db4f5"/></marker>
+<marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f0958b"/></marker>
+<marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5fcf9b"/></marker>
+</defs><rect width="960" height="292" rx="10" fill="#0f151c"/>
+<text x="26" y="86" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#e8edf2" text-anchor="start">Are the tasks sound?</text>
+<rect x="24" y="100" width="204" height="86" rx="6" fill="#16283d" stroke="#7db4f5" stroke-width="1.2"/>
+<text x="40" y="126" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#7db4f5" text-anchor="start">validate</text>
+<text x="40" y="148" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">Doing nothing fails.</text>
+<text x="40" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">The reference passes.</text>
+<path d="M230 143 H258" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<text x="262" y="86" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#e8edf2" text-anchor="start">How often does it work?</text>
+<rect x="260" y="100" width="204" height="86" rx="6" fill="#16283d" stroke="#7db4f5" stroke-width="1.2"/>
+<text x="276" y="126" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#7db4f5" text-anchor="start">evaluate</text>
+<text x="276" y="148" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">Many trials, each in</text>
+<text x="276" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">a fresh world.</text>
+<path d="M466 143 H494" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<text x="498" y="86" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#e8edf2" text-anchor="start">Whose fault is it?</text>
+<rect x="496" y="100" width="204" height="86" rx="6" fill="#16283d" stroke="#7db4f5" stroke-width="1.2"/>
+<text x="512" y="126" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#7db4f5" text-anchor="start">diagnose</text>
+<text x="512" y="148" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">First wrong step, then</text>
+<text x="512" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">read the trace.</text>
+<path d="M702 143 H730" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<text x="734" y="86" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#e8edf2" text-anchor="start">Did the change help?</text>
+<rect x="732" y="100" width="204" height="86" rx="6" fill="#16283d" stroke="#7db4f5" stroke-width="1.2"/>
+<text x="748" y="126" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#7db4f5" text-anchor="start">compare</text>
+<text x="748" y="148" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">Before and after, with</text>
+<text x="748" y="167" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">an interval and a cost.</text>
+<path d="M912 100 V44 H446 V98" fill="none" stroke="#5fcf9b" stroke-width="1.6" marker-end="url(#green)"/>
+<text x="679" y="34" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#5fcf9b" text-anchor="middle">fix the agent, run again</text>
+<path d="M598 186 V224 H126 V188" fill="none" stroke="#f0958b" stroke-width="1.6" marker-end="url(#red)"/>
+<text x="362" y="246" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f0958b" text-anchor="middle">fix the eval, when the eval was wrong</text>
+<text x="640" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#e8edf2" text-anchor="start">calibrate</text>
+<text x="722" y="226" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">checks each judge against</text>
+<text x="640" y="246" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">known labels before its verdicts count.</text>
+</svg>

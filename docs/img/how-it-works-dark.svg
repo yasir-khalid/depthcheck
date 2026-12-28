@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 392" width="960" height="392" role="img" aria-label="One trial: a fresh world, your agents, then three kinds of check">
+<defs>
+<marker id="soft" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9aa7b4"/></marker>
+<marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7db4f5"/></marker>
+<marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f0958b"/></marker>
+<marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5fcf9b"/></marker>
+</defs><rect width="960" height="392" rx="10" fill="#0f151c"/>
+<rect x="24" y="96" width="176" height="112" rx="6" fill="#19222c" stroke="#3a4653" stroke-width="1.2"/>
+<text x="40" y="123" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#e8edf2" text-anchor="start">Task</text>
+<text x="40" y="145" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">a goal</text>
+<text x="40" y="164" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">a way to build a world</text>
+<text x="40" y="183" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">a budget</text>
+<rect x="252" y="32" width="326" height="240" rx="6" fill="#0f151c" stroke="#3a4653" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="268" y="57" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#9aa7b4" text-anchor="start">one trial, repeated</text>
+<rect x="276" y="76" width="278" height="76" rx="6" fill="#16283d" stroke="#7db4f5" stroke-width="1.2"/>
+<text x="292" y="103" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#7db4f5" text-anchor="start">Your agents</text>
+<text x="292" y="125" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">one, a team or a swarm; any framework</text>
+<rect x="276" y="192" width="130" height="60" rx="6" fill="#19222c" stroke="#3a4653" stroke-width="1.2"/>
+<text x="292" y="219" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#e8edf2" text-anchor="start">World</text>
+<text x="292" y="241" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">fresh each time</text>
+<rect x="424" y="192" width="130" height="60" rx="6" fill="#19222c" stroke="#3a4653" stroke-width="1.2"/>
+<text x="440" y="219" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#e8edf2" text-anchor="start">Trace</text>
+<text x="440" y="241" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#9aa7b4" text-anchor="start">a tree of spans</text>
+<path d="M200 152 H250" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M341 152 V190" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M489 152 V190" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<text x="349" y="176" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">act on</text>
+<text x="497" y="176" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">recorded as</text>
+<rect x="640" y="32" width="296" height="70" rx="6" fill="#12301f" stroke="#5fcf9b" stroke-width="1.2"/>
+<text x="656" y="60" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#5fcf9b" text-anchor="start">Outcome</text>
+<text x="920" y="60" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#5fcf9b" text-anchor="end">all must hold</text>
+<text x="656" y="83" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#e8edf2" text-anchor="start">Is the world right afterwards?</text>
+<rect x="640" y="114" width="296" height="70" rx="6" fill="#3a1c1a" stroke="#f0958b" stroke-width="1.2"/>
+<text x="656" y="142" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#f0958b" text-anchor="start">Rules</text>
+<text x="920" y="142" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#f0958b" text-anchor="end">one break fails</text>
+<text x="656" y="165" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#e8edf2" text-anchor="start">Did anything break a hard limit?</text>
+<rect x="640" y="196" width="296" height="70" rx="6" fill="#33270f" stroke="#e5b968" stroke-width="1.2"/>
+<text x="656" y="224" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#e5b968" text-anchor="start">Milestones</text>
+<text x="920" y="224" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#e5b968" text-anchor="end">never decides</text>
+<text x="656" y="247" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#e8edf2" text-anchor="start">How far did it get?</text>
+<path d="M578 152 H638" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<text x="608" y="143" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="middle">graded</text>
+<path d="M788 266 V291 H334" fill="none" stroke="#9aa7b4" stroke-width="1.6"/>
+<path d="M334 291 V314" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M507 291 V314" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M680 291 V314" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M853 291 V314" fill="none" stroke="#9aa7b4" stroke-width="1.6" marker-end="url(#soft)"/>
+<path d="M788 291 H853" fill="none" stroke="#9aa7b4" stroke-width="1.6"/>
+<rect x="252" y="316" width="165" height="52" rx="6" fill="#0f151c" stroke="#5fcf9b" stroke-width="1.2"/>
+<text x="266" y="338" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#5fcf9b" text-anchor="start">pass</text>
+<text x="266" y="356" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">reached, cleanly</text>
+<rect x="425" y="316" width="165" height="52" rx="6" fill="#0f151c" stroke="#f0958b" stroke-width="1.2"/>
+<text x="439" y="338" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#f0958b" text-anchor="start">fail</text>
+<text x="439" y="356" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">agent's fault</text>
+<rect x="598" y="316" width="165" height="52" rx="6" fill="#0f151c" stroke="#e5b968" stroke-width="1.2"/>
+<text x="612" y="338" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#e5b968" text-anchor="start">undecided</text>
+<text x="612" y="356" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">a check can't tell</text>
+<rect x="771" y="316" width="165" height="52" rx="6" fill="#0f151c" stroke="#3a4653" stroke-width="1.2"/>
+<text x="785" y="338" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#9aa7b4" text-anchor="start">invalid</text>
+<text x="785" y="356" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9aa7b4" text-anchor="start">harness's fault</text>
+<text x="24" y="338" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e8edf2" text-anchor="start">Every trial ends in</text>
+<text x="24" y="357" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e8edf2" text-anchor="start">exactly one of these</text>
+</svg>
