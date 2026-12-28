@@ -2,6 +2,8 @@
 
 Notes from December 2026 on how agents are evaluated, and what each finding became in the code. "Abstract only" marks papers whose full text was not read.
 
+How others handle each failure we saw, and what is left to build, is in [failure-patterns.md](failure-patterns.md).
+
 ## What the frontier labs do
 
 **Anthropic**, [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents). Grade the outcome, meaning the final state of the environment, rather than the transcript's claims about it. Checking exact sequences of steps is "overly brittle", because agents find valid routes nobody anticipated. Isolate each trial, give judges a way to say "unknown", judge one dimension at a time, and prove that tasks are solvable with a reference solution. A 0% pass rate usually means a broken task. Report pass@k for capability and pass^k for reliability.
