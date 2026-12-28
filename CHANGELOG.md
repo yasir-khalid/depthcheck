@@ -80,3 +80,8 @@ A wider literature pass (33 rare-context seeds, notes 05a–05l and 06a–06ag) 
 ### Fixed
 
 - `Report.__str__` no longer prints "recorded no steps, so rules had nothing to look at" for tasks without rules (e.g. single model calls).
+
+## v0.3.1 — 28 December 2026
+
+- The remaining 11 scouts' notes (`06l`–`06v`: safety-evaluation and system-card practice, simulated worlds, failure taxonomies, human–AI interaction, verifiers and reward models, SWE-bench test quality, EU AI Act conformity, team credit attribution, long-horizon context, annotation noise, property-based testing) complete the 33-seed literature pass.
+- `docs/synthesis.md` gains their findings, including two confirmed oracle gaps in our own coder suite (a solution without `ORDER BY` and one rounding to one decimal both pass the hidden data today) and the "variance, validity and evidence" layer the framework still lacks.
