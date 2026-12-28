@@ -297,6 +297,38 @@ def _apply_effect(effect: str | None, value: Any) -> Any:
 
 agent = _traced("agent")
 tool = _traced("tool")
+agent.__name__, agent.__qualname__, agent.__doc__ = (
+    "agent",
+    "agent",
+    """Decorate an agent function so its work is recorded as an agent span.
+
+    Works on async and sync functions, called as `@ae.agent` or `@ae.agent(name="researcher")`.
+    The first two arguments (`world` and anything else you hide) are not recorded; everything
+    else is saved as the agent's brief and its return value as its answer. The function may
+    call tools and other agents, which nest under it. Outside an eval it simply calls the
+    function. Inside `evaluate` it also receives the current budget and fault injection.
+
+        @ae.agent(name="researcher")
+        async def researcher(world, brief):
+            return await read_doc(world, brief["doc"])
+    """,
+)
+tool.__name__, tool.__qualname__, tool.__doc__ = (
+    "tool",
+    "tool",
+    """Decorate a tool so every call is recorded as a tool span and checked against the rules.
+
+    Use `@ae.tool` or `@ae.tool(name="flag")`. The first argument is the world and is never
+    recorded; other arguments are shown in the trace and are what `requires`/`never` inspect.
+    The return value is the tool result. A tool that raises is recorded with its error and the
+    agent sees the exception. Inside an eval, `ae.Faults` can make a tool call fail on purpose.
+
+        @ae.tool
+        async def refund(world, order_id: int, amount: float):
+            world.refunds[order_id] = amount
+            return "refunded"
+    """,
+)
 
 
 def plain(x: Any, _inside: tuple[int, ...] = ()) -> Any:

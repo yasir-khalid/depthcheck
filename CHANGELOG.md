@@ -116,3 +116,26 @@ After reading 20 evaluation and tracing libraries (notes `07a`–`07k`, full com
   Strands Evals, τ²-bench, Harbor, lm-eval and the OTel GenAI conventions; what was borrowed,
   refused, and where each is better.
 - `docs/notes/07a`–`07k`: source-level notes from 11 scouts who read the repos.
+
+## v0.5.0 — 29 December 2026
+
+The readable interface: easier for people to scan and for LLMs to navigate.
+
+### Added
+
+- Named checks: `outcome`, `rules` and `milestones` accept a `{name: check}` dict beside a list, so
+  lambdas keep readable names in reports (`"kettle refunded (failed)"` instead of `"check (failed)"`).
+- A guide in the module docstring, printed by `python -m agenticevals` and `help(agenticevals)`;
+  its example is executed by the test suite.
+- `AGENTS.md` (the eight rules, a minimal example, common mistakes, how to change the lib),
+  `llms.txt` (compact index) and `docs/api.md` (one-page reference with signatures and semantics).
+- `agenticevals.__version__` and the `py.typed` marker.
+- Docstrings for the `@ae.agent` and `@ae.tool` decorators (usable with `help`).
+- README "API at a glance" section; quick-start outcome now uses a named check.
+- `tests/test_api.py`: every exported name has a docstring and signature, the module guide runs,
+  the version matches `pyproject.toml`, and the guides name the key files.
+
+### Fixed
+
+- `Task.rules` (and `outcome`/`milestones`) as a dict now work everywhere: final-rule checks after an
+  outage, initial-state snapshot detection, and `audit` expecting a named check.

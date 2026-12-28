@@ -1,0 +1,36 @@
+# agenticevals
+
+> Outcome-first evals for agents: grade the world an agent leaves behind, not a reference path. One trace tree for a model call, a tool-calling agent, a team, an orchestrator, a swarm or a long-running run. Zero required dependencies.
+
+Start here if you are an LLM writing an eval or editing this repo.
+
+- [AGENTS.md](AGENTS.md): the 8 rules for building an eval, a minimal example, common mistakes, and how to change the library.
+- [docs/api.md](docs/api.md): every public name with signature and meaning; typical mistakes.
+- [README.md](README.md): overview, quick start, results, limits.
+
+## Cookbook (runnable, offline, tested in CI)
+
+- [cookbook/README.md](cookbook/README.md): which example to copy for which kind of agent.
+- [01_single_call.py](cookbook/01_single_call.py): one model call; outcome on output; trials; pass@k/pass^k.
+- [02_tool_agent.py](cookbook/02_tool_agent.py): tool-calling agent; requires/never/no_side_effects; mutants.
+- [03_agent_team.py](cookbook/03_agent_team.py): lead and researchers; each(role, check); milestones.
+- [04_orchestration.py](cookbook/04_orchestration.py): triage lead; checking briefs and handoffs.
+- [05_swarm.py](cookbook/05_swarm.py): six workers vs one agent; critical path; compare().
+- [06_long_running.py](cookbook/06_long_running.py): overnight run; budgets; claims; diagnose.
+- [07_multi_turn_user.py](cookbook/07_multi_turn_user.py): chat with a simulated user.
+- [08_judges.py](cookbook/08_judges.py): judge, panel, calibrate, claims.
+
+## Design and evidence
+
+- [docs/comparison.md](docs/comparison.md): head-to-head with DeepEval, Ragas, LangChain agentevals, Inspect, pydantic_evals, promptfoo, Phoenix, Langfuse, LangSmith, Opik, MLflow, Strands, tau2-bench, Harbor and the OTel GenAI conventions.
+- [docs/synthesis.md](docs/synthesis.md): what the literature says and what it changed in the code.
+- [docs/research.md](docs/research.md), [docs/failure-patterns.md](docs/failure-patterns.md): earlier design notes and failure map.
+- [docs/notes/](docs/notes/): scout notes behind the design.
+
+## Minimal API memory
+
+- Task(id, input, outcome, rules=(), milestones=(), setup=None, budget=Budget(), solution=None, noop_ok=False, faults=None). Checks are lists or {name: check} dicts.
+- evaluate(agent, tasks, trials=1) -> Report; grade(task, run); validate(tasks); audit(tasks, mutants); calibrate(check, labelled); compare(a, b); diagnose(report).
+- Checks: requires, never, within, no_side_effects, each, outage. Judges: judge, claims, no_cheating. Adapters: claude, openrouter, openai_compatible, cassette.
+- Decorate agents and tools with @ae.agent / @ae.tool (first argument is the world, hidden). Record manually with ae.span, ae.send.
+- Nothing undecided is ever a pass. Grade the world; rules only for things wrong on any path.

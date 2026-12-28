@@ -51,7 +51,7 @@ task = ae.Task(
     id="refund-7",
     input="Customer wants a refund for order 7.",
     setup=lambda: {"refunded": []},  # a fresh world for every trial
-    outcome=[lambda run: run.world["refunded"] == [7]],  # the world, not the claim
+    outcome={"order 7 refunded": lambda run: run.world["refunded"] == [7]},  # names show in reports
     rules=[
         ae.requires("verify", "refund", same=["order"]),  # in any order, by any agent
         ae.never("delete_*"),
@@ -65,6 +65,47 @@ assert report.pass_rate == 1  # use it in pytest or CI as is; raises if a task n
 ```
 
 `python examples/invoices.py` runs the same checks on a single agent, a swarm, and a swarm that cuts corners. No API key needed.
+
+**Building an eval with an LLM, or reading this as one?** [AGENTS.md](AGENTS.md) has the eight rules, a minimal example and the common mistakes; [llms.txt](llms.txt) is the compact index; [docs/api.md](docs/api.md) is the one-page reference for every public name. `python -m agenticevals` (or `python -c "import agenticevals as ae; help(ae)"`) prints the same guide as the module docstring.
+
+## API at a glance
+
+Everything public lives under `agenticevals`; the core has no dependencies. Full signatures and semantics are in [docs/api.md](docs/api.md).
+
+```python
+ae.Task(id, input, outcome, rules=(), milestones=(), setup=None, budget=ae.Budget(...),
+        solution=None, noop_ok=False, faults=ae.Faults(...))
+# outcome / rules / milestones: a list of checks, or {name: check} to name each one.
+# A check is fn(run) -> bool | ae.Verdict(passed, reason) | None (undecided).
+
+ae.evaluate(agent, tasks, trials=5)   # -> Report: pass_rate, interval, pass_all(k), pass_any(k),
+                                      #    rule_breaks, metrics(), review(n), save(path)
+ae.validate(tasks)                    # doing nothing fails; the reference solution passes
+ae.audit(tasks, mutants)              # [(wrong_agent, task_id, check_it_must_fail), ...]
+ae.calibrate(check, labelled)         # judge vs human labels: 2x2, precision, recall, kappa, ok
+ae.compare(report_a, report_b)        # paired per-task difference, cost, improved/regressed
+ae.diagnose(report, llm=...)          # first failing step of each failed run; report.transitions()
+ae.grade(task, run)                   # apply checks to a run recorded elsewhere
+
+# Checks that need no model
+ae.requires("verify", "refund", same=["order"])   # after a successful verify, for the same order
+ae.never("delete_*")                              # on no path may this tool be called
+ae.within(critical_steps=40, cross_agent_duplicates=0.2, tokens=50_000)
+ae.no_side_effects("refunds", "files.*")          # nothing else in the world changed
+ae.each("researcher", check, at_least=3)          # run any check on every agent with that role
+
+# Judges (one property each; browse the trace; may abstain; llm=[a, b] is a panel)
+ae.judge("Every figure in the output appears in a tool result.", llm=..., show=...)
+ae.claims(show=...)                     # the final reply reports only what happened
+ae.no_cheating()                        # fails runs won by gaming the task
+ae.claude() | ae.openrouter(model) | ae.openai_compatible(model, base_url=...) | ae.cassette(path, llm)
+
+# Recording (no-ops outside an eval)
+@ae.agent(name="researcher")            # span per agent; name is its role
+@ae.tool                                # span per call; first argument is the world and is hidden
+ae.send(to, content);  with ae.span("llm", model, prompt) as s: ...
+run.trace.to_otel()                     # OTLP-JSON for any viewer; Trace.from_otel(...) imports
+```
 
 ## Evaluating at each level
 
@@ -83,7 +124,7 @@ assert report.pass_rate == 1  # use it in pytest or CI as is; raises if a task n
 
 ## Checks
 
-A check is any function that takes a `Run` and returns a bool or a `Verdict`. It can read `run.world`, `run.output`, `run.trace` and `run.input`. A check that crashes leaves the run *undecided*: it is reported and never counted as a pass.
+A check is any function that takes a `Run` and returns a bool or a `Verdict`. It can read `run.world`, `run.output`, `run.trace` and `run.input`. A check that crashes leaves the run *undecided*: it is reported and never counted as a pass. `outcome`, `rules` and `milestones` take a list of checks or a `{name: check}` dict; the dict form names lambdas so the report reads like a sentence (`outcome={"kettle refunded": lambda run: ...}`).
 
 Make something a rule only if it is wrong on **any** path, and the agent was told or could know it. Everything else that interests you is a milestone. Several of our own first rules failed good runs for breaking limits nobody had stated.
 

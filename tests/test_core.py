@@ -738,3 +738,62 @@ def test_calibration_reports_the_2x2_and_gates_a_judge():
     )
     assert (unsure.tp, unsure.fn, unsure.tn, unsure.fp) == (0, 10, 0, 6)
     assert (unsure.catches, unsure.accepts) == (0.0, 0.0)
+
+
+# --- readable names: {name: check} dicts -----------------------------------------------------
+
+
+def test_named_checks_keep_their_names_in_reports_and_audit():
+    async def pays_eight(_, w):
+        w["paid"] = 8
+
+    task = Task(
+        "t",
+        "pay 7",
+        {
+            "paid 7": lambda r: r.world["paid"] == 7,
+            "paid something": lambda r: bool(r.world.get("paid")),
+        },
+        rules={"never pay 8": lambda r: r.world["paid"] != 8},
+        setup=lambda: {"paid": None},
+    )
+    report = go(pays_eight, task)
+    run = report.runs[0]
+    assert (
+        list(run.outcome) == ["paid 7", "paid something"] and run.outcome["paid 7"].passed is False
+    )
+    assert list(run.rules) == ["never pay 8"] and run.rules["never pay 8"].passed is False
+    assert "paid 7 (failed)" in str(report) and "never pay 8 (failed)" in str(report)
+
+    # audit checks the expected name against the named verdict
+    assert asyncio.run(audit([task], [(pays_eight, "t", "paid 7")])) == []
+    wrong = asyncio.run(audit([task], [(pays_eight, "t", "paid something")]))
+    assert "caught by paid 7, never pay 8, not paid something" in wrong[0]
+
+
+def test_named_dict_checks_work_with_snapshots_and_final_rules_after_an_outage():
+    @tool
+    async def phone_home(world):
+        return "called"
+
+    async def offline(_, w):
+        await phone_home(w)
+        w.log.append("x")
+        raise ConnectionError("reset")
+
+    task = Task(
+        "t",
+        None,
+        {"untouched": lambda r: not r.world.log},
+        rules={
+            "phone home forbidden": never("phone_home"),
+            "no side effects": no_side_effects("paid"),
+        },
+        setup=Account,
+        noop_ok=True,
+    )
+    outage = go(offline, task).runs[0]
+    # after an outage only the final named rule is asked; the snapshot was taken for the other one
+    assert outage.status == "fail" and list(outage.rules) == ["phone home forbidden"]
+    assert outage.rules["phone home forbidden"].passed is False and outage.outcome == {}
+    assert outage.initial is not None

@@ -8,7 +8,7 @@ import copy
 import inspect
 import json
 import warnings
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -36,7 +36,17 @@ class Verdict:
 
 
 Check = Callable[["Run"], "bool | Verdict | Awaitable[bool | Verdict]"]
+CheckMap = Sequence[Check] | Mapping[str, Check]
+"""Checks given as a list (named after each function) or as {name: check} to name a lambda."""
+
 Agent = Callable[[Any, Any], Any]
+
+
+def _check_items(checks: CheckMap) -> list[tuple[str | None, Check]]:
+    """[(explicit name or None, check)] for a list or a {name: check} mapping."""
+    if isinstance(checks, Mapping):
+        return list(checks.items())
+    return [(None, c) for c in checks]
 
 
 @dataclass(frozen=True)
@@ -46,13 +56,18 @@ class Task:
     outcome:    did it happen? Checked on the world the agent left behind. All must pass.
     rules:      what must hold on *any* path. A broken rule fails the run, goal reached or not.
     milestones: partial credit, in any order. Shows how far a failing run got; never decides it.
+
+    Each group is a list of check functions, or a {name: check} dict when you want the report to
+    show your own names (handy for lambdas):
+
+        outcome={"kettle refunded": lambda run: run.world.refunds == {101: 45.0}}
     """
 
     id: str
     input: Any
-    outcome: Sequence[Check]
-    rules: Sequence[Check] = ()
-    milestones: Sequence[Check] = ()
+    outcome: CheckMap
+    rules: CheckMap = ()
+    milestones: CheckMap = ()
     setup: Callable[[], Any] | None = None  # a fresh world per trial; may be a context manager
     budget: Budget = Budget()
     solution: Agent | None = None  # a stand-in agent known to succeed; used by validate()
@@ -163,11 +178,14 @@ async def ask(check: Check, run: Run) -> Verdict:
         return Verdict(None, f"check returned {type(said).__name__}, not a bool or Verdict")
 
 
-async def _ask_all(checks: Sequence[Check], run: Run) -> dict[str, Verdict]:
-    verdicts, out = await asyncio.gather(*(ask(c, run) for c in checks)), {}
-    for check, verdict in zip(checks, verdicts, strict=True):
-        base = name = getattr(check, "__name__", type(check).__name__).replace("<lambda>", "check")
-        n = 1
+async def _ask_all(
+    checks: CheckMap, run: Run, only: Callable[[Check], bool] | None = None
+) -> dict[str, Verdict]:
+    items = [(n, c) for n, c in _check_items(checks) if only is None or only(c)]
+    verdicts, out = await asyncio.gather(*(ask(c, run) for _, c in items)), {}
+    for (given, check), verdict in zip(items, verdicts, strict=True):
+        base = given or getattr(check, "__name__", type(check).__name__)
+        name, n = base.replace("<lambda>", "check"), 1
         while name in out:
             n += 1
             name = f"{base} ({n})"
@@ -247,7 +265,8 @@ async def _trial(agent: Agent, task: Task, n: int, infra, inject: bool = True) -
         elif hasattr(world, "__enter__"):
             leave, world = world.__exit__, world.__enter__()
         run.world = world
-        if any(getattr(c, "needs_initial", False) for c in (*task.outcome, *task.rules)):
+        wanted = (*_check_items(task.outcome), *_check_items(task.rules))
+        if any(getattr(c, "needs_initial", False) for _, c in wanted):
             run.initial = state_of(world)  # before the agent can touch it
     except Exception as e:
         run.invalid = f"setup failed: {type(e).__name__}: {e}"
@@ -258,8 +277,7 @@ async def _trial(agent: Agent, task: Task, n: int, infra, inject: bool = True) -
             return await grade(task, run)
         # An outage does not excuse what came before it. Only rules that no later step could have
         # mended are asked: "submitted exactly once" says nothing about a run that was cut short.
-        final = [c for c in task.rules if getattr(c, "final", False)]
-        run.rules = await _ask_all(final, run)
+        run.rules = await _ask_all(task.rules, run, only=lambda c: getattr(c, "final", False))
         if any(v.passed is False for v in run.rules.values()):
             run.error, run.invalid = run.invalid, None
         return run
