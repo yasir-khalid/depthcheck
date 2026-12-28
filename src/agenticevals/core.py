@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .trace import Budget, Recorder, Span, Trace, plain, recorder
+from .trace import Budget, Recorder, Span, Trace, plain, recorder, state_of
 
 if TYPE_CHECKING:
     from .judge import Cause
@@ -79,6 +79,8 @@ class Run:
     rules: dict[str, Verdict] = field(default_factory=dict)
     milestones: dict[str, Verdict] = field(default_factory=dict)
     cause: Cause | None = None  # filled in by diagnose()
+    # The world's data before the agent ran, kept only when a check asks for it (side effects).
+    initial: Any = field(default=None, repr=False)
 
     @property
     def status(self) -> str:
@@ -109,10 +111,13 @@ class Run:
     def focus(self, s: Span) -> Run:
         """This run as seen by one agent in it: its brief as the input, its answer as the output."""
         part = self.trace.subtree(s)
-        return Run(self.task, s.input, s.output, self.world, part, self.trial, s.error)
+        run = Run(self.task, s.input, s.output, self.world, part, self.trial, s.error)
+        run.initial = self.initial
+        return run
 
     def to_dict(self) -> dict[str, Any]:
-        d = {k: v for k, v in self.__dict__.items() if k not in ("world", "trace", "cause")}
+        skip = ("world", "trace", "cause", "initial")
+        d = {k: v for k, v in self.__dict__.items() if k not in skip}
         for group in ("outcome", "rules", "milestones"):
             d[group] = {k: asdict(v) for k, v in d[group].items()}
         d["spans"] = [asdict(s) for s in self.trace.spans]
@@ -238,6 +243,8 @@ async def _trial(agent: Agent, task: Task, n: int, infra) -> Run:
         elif hasattr(world, "__enter__"):
             leave, world = world.__exit__, world.__enter__()
         run.world = world
+        if any(getattr(c, "needs_initial", False) for c in (*task.outcome, *task.rules)):
+            run.initial = state_of(world)  # before the agent can touch it
     except Exception as e:
         run.invalid = f"setup failed: {type(e).__name__}: {e}"
         return run
@@ -342,4 +349,38 @@ async def validate(tasks: Iterable[Task]) -> list[str]:
             if solved.status != "pass":
                 why = "; ".join(f"{k}: {v}" for k, v in solved.problems.items())
                 problems.append(f"{t.id}: the reference solution does not pass ({why})")
+    return problems
+
+
+async def audit(tasks: Iterable[Task], mutants: Iterable[tuple]) -> list[str]:
+    """Test the checks themselves: each deliberately wrong agent must fail, on the check meant to
+    catch it. Returns the problems found; empty means every mutant was caught as intended.
+
+    Each mutant is `(agent, task_id)` or `(agent, task_id, check_name)`. A mutant that passes, is
+    undecided, crashes, or is caught only by some other check is reported. Write a few mutants
+    for every rule and outcome in a suite, each breaking one thing.
+    """
+    by_id = {t.id: t for t in tasks}
+    problems = []
+    for item in mutants:
+        agent, task_id, *rest = item
+        wanted = rest[0] if rest else None
+        name = getattr(agent, "__name__", type(agent).__name__)
+        if task_id not in by_id:
+            problems.append(f"{task_id}: no such task for mutant {name}")
+            continue
+        task = by_id[task_id]
+        # fresh world; nothing counts as an outage
+        run = await _trial(agent, task, 0, lambda e: False)
+        broken = [k for k, v in {**run.outcome, **run.rules}.items() if v.passed is False]
+        if run.invalid:
+            problems.append(f"{task_id}: mutant {name} could not be judged ({run.invalid})")
+        elif run.error:
+            why = f"crashed instead of being caught ({run.error})"
+            problems.append(f"{task_id}: mutant {name} {why}")
+        elif run.status != "fail":
+            problems.append(f"{task_id}: mutant {name} was not caught ({run.status})")
+        elif wanted and wanted not in broken:
+            caught = ", ".join(broken) or "nothing"
+            problems.append(f"{task_id}: mutant {name} was caught by {caught}, not {wanted}")
     return problems

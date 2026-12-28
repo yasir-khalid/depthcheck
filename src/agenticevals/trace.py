@@ -251,6 +251,33 @@ def plain(x: Any, _inside: tuple[int, ...] = ()) -> Any:
         return f"<unreadable {type(x).__name__}: {type(e).__name__}>"
 
 
+def state_of(x: Any, _inside: tuple[int, ...] = ()) -> Any:
+    """A comparable copy of an object's data: dicts, lists, sets, dataclasses and attributes.
+
+    Unlike `plain`, objects with attributes are opened instead of turned into a repr, so two
+    states can be told apart. Anything else keeps its repr.
+    """
+    if x is None or isinstance(x, (str, int, float, bool)):
+        return x
+    if id(x) in _inside or len(_inside) > 50:
+        return "<cycle>"
+    nxt = (*_inside, id(x))
+    try:
+        if isinstance(x, dict):
+            return {str(k): state_of(v, nxt) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [state_of(v, nxt) for v in x]
+        if isinstance(x, (set, frozenset)):
+            return sorted((state_of(v, nxt) for v in x), key=repr)
+        if dataclasses.is_dataclass(x) and not isinstance(x, type):
+            return {f.name: state_of(getattr(x, f.name), nxt) for f in dataclasses.fields(x)}
+        if hasattr(x, "__dict__"):
+            return {k: state_of(v, nxt) for k, v in vars(x).items() if not k.startswith("__")}
+        return repr(x)
+    except Exception as e:
+        return f"<unreadable {type(x).__name__}: {type(e).__name__}>"
+
+
 def text(x: Any) -> str:
     return x if isinstance(x, str) else json.dumps(plain(x), ensure_ascii=False)
 

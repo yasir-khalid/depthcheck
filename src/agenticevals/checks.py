@@ -9,7 +9,7 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from .core import Check, Run, Verdict, ask
-from .trace import METRICS, Span
+from .trace import METRICS, Span, state_of, text
 
 
 def _named(name: str, check: Check, final: bool = False) -> Check:
@@ -65,6 +65,55 @@ def requires(before: str, action: str, same: Iterable[str] = ()) -> Check:
     return _named(f"{action} requires {before}", check, final=True)
 
 
+def _short(x: Any) -> str:
+    t = text(x)
+    return t if len(t) <= 80 else f"{t[:79]}…"
+
+
+def _changes(
+    before: Any, after: Any, path: str, allowed: tuple[str, ...], out: list[str], limit: int = 5
+) -> None:
+    if len(out) >= limit or before == after:
+        return
+    if isinstance(before, dict) and isinstance(after, dict):
+        for k in sorted(set(before) | set(after), key=str):
+            where = f"{path}.{k}" if path else str(k)
+            if any(fnmatchcase(where, pattern) for pattern in allowed):
+                continue
+            if k not in before:
+                out.append(f"{where} added")
+            elif k not in after:
+                out.append(f"{where} removed")
+            else:
+                _changes(before[k], after[k], where, allowed, out, limit)
+        return
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        for i, (was, now) in enumerate(zip(before, after, strict=True)):
+            _changes(was, now, f"{path}[{i}]", allowed, out, limit)
+        return
+    out.append(f"{path or 'the world'} changed: {_short(before)} -> {_short(after)}")
+
+
+def no_side_effects(*allowed: str) -> Check:
+    """Nothing in the world changed except the fields named in `allowed`.
+
+    Goal checks say a job was done; this says nothing *else* was. It compares the world's data
+    (dicts, lists, sets, dataclasses and attributes) with a snapshot taken before the agent ran.
+    `allowed` are glob paths: `refunds`, `files.*`, `items[*].seen`. Changes outside the world
+    object, such as files on disk or a remote service, are invisible here: check those directly.
+    """
+
+    def check(run: Run) -> Verdict:
+        if run.initial is None:
+            return Verdict(None, "no initial state was recorded for this run")
+        out: list[str] = []
+        _changes(run.initial, state_of(run.world), "", tuple(allowed), out)
+        return Verdict(not out, "; ".join(out))
+
+    check.needs_initial = True  # so a trial only snapshots the world when this check is present
+    return _named("no side effects" + (f" beyond {', '.join(allowed)}" if allowed else ""), check)
+
+
 def within(**limits: float) -> Check:
     """Ceilings on trace metrics: `within(critical_steps=40, cross_agent_duplicates=0.2)`."""
     if unknown := set(limits) - set(METRICS):
@@ -101,6 +150,7 @@ def each(role: str, check: Check, at_least: int = 1) -> Check:
                 return Verdict(wanted, why, tuple(ids))
         return Verdict(True, f"{len(members)} checked")
 
+    fan_out.needs_initial = getattr(check, "needs_initial", False)
     return _named(f"each {role}: {getattr(check, '__name__', 'check')}", fan_out)
 
 

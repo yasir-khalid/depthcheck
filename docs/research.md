@@ -2,7 +2,7 @@
 
 Notes from December 2026 on how agents are evaluated, and what each finding became in the code. "Abstract only" marks papers whose full text was not read.
 
-How others handle each failure we saw, and what is left to build, is in [failure-patterns.md](failure-patterns.md).
+How others handle each failure we saw, and what is left to build, is in [failure-patterns.md](failure-patterns.md). A deeper pass over the 2026 literature — 22 papers read in full, practitioner blogs and older fields — and what it changed in v0.2 is in [synthesis.md](synthesis.md), with the raw scouting notes in [notes/](notes/).
 
 ## What the frontier labs do
 
@@ -67,3 +67,16 @@ Use Inspect or Harbor if you need managed sandboxes or public benchmarks. An `ag
 ## Left out on purpose
 
 Simulated users (write one inside your agent function), a web viewer, production monitoring, dataset management and a metric catalogue.
+
+## v0.2: what the second literature pass added
+
+Full argument and sources in [synthesis.md](synthesis.md). In one line each:
+
+- **Test the checks.** `audit(tasks, mutants)` (Red-Teaming the Grader, BenchJack, AppWorld/WorkArena verifier loopholes): a deliberately wrong agent must be caught by the check meant for it.
+- **Frame conditions.** `no_side_effects(*allowed)` (SABench, AppWorld loopholes): outcome checks say the job was done, not that nothing else changed. Compares the world with a snapshot taken before the agent ran.
+- **False success.** `claims(show=...)` (false-success study, Unreliable Progress Bar, our own runs): a canned judge, a fallback for when the state cannot be inspected; weak at deception, so calibrate.
+- **Paired comparisons.** `compare()` now pairs on shared tasks and counts tasks better and worse (Anthropic's statistical notes: item correlations of 0.3–0.7 make pairing the largest free gain).
+- **Read traces.** `Report.review(n)` returns failures and undecided runs first, then a seeded sample (Hamel Husain: about 100 traces, at least 30 by hand).
+- **Any endpoint as judge.** `openai_compatible(...)` (OpenRouter, DeepSeek, vLLM, a gateway), so the live suites can run on a subscription rather than one broker.
+
+Not built, and why, is in synthesis.md's last two sections: fault and perturbation twins, finish-gate helper, judge provenance, replay, larger suites.

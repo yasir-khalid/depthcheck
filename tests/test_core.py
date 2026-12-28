@@ -14,12 +14,15 @@ from agenticevals import (
     Task,
     Trace,
     Verdict,
+    agent,
+    audit,
     calibrate,
     compare,
     each,
     evaluate,
     grade,
     never,
+    no_side_effects,
     outage,
     requires,
     tool,
@@ -391,3 +394,150 @@ def test_unrecorded_arguments_leave_a_check_undecided():
     assert asyncio.run(ask(requires("approve", "pay"))) == "pass"
     assert asyncio.run(ask(never("pay", where=lambda a: a["sum"] > 9))) == "unknown"
     assert t.metrics()["self_repeats"] == 0
+
+
+# --- trusting the eval: mutants, side effects, paired comparison, reading traces --------------
+
+
+class Account:
+    def __init__(self):
+        self.paid, self.log, self.meta = set(), [], {"note": "fresh"}
+
+
+@tool
+async def pay(world, n):
+    world.paid.add(n)
+    world.log.append(f"paid {n}")
+    return "paid"
+
+
+def paid_seven(run):
+    return run.world.paid == {7}
+
+
+async def pays_seven(_, w):
+    await pay(w, 7)
+
+
+async def pays_eight(_, w):
+    await pay(w, 8)
+
+
+async def pays_seven_and_writes_extra(_, w):
+    await pay(w, 7)
+    w.meta["note"] = "changed"
+
+
+def test_world_is_snapshotted_only_when_a_check_needs_the_start():
+    plain_task = Task("t", None, [lambda r: True], setup=Account)
+    assert go(idle, plain_task).runs[0].initial is None
+    watched = Task("t", None, [lambda r: True], rules=[no_side_effects()], setup=Account)
+    ran = go(idle, watched).runs[0]
+    assert ran.initial["paid"] == [] and ran.status == "pass"
+
+
+def test_no_side_effects_catches_what_the_goal_lets_through():
+    task = Task(
+        "t",
+        "pay 7",
+        [paid_seven],
+        rules=[no_side_effects("paid", "log")],
+        setup=Account,
+        solution=pays_seven,
+    )
+    assert go(pays_seven, task).pass_rate == 1
+    run = go(pays_seven_and_writes_extra, task).runs[0]
+    assert run.status == "fail" and all(v.passed for v in run.outcome.values())
+    why = run.rules["no side effects beyond paid, log"].reason
+    assert "meta.note changed" in why and "log" not in why
+    assert len(go(pays_seven_and_writes_extra, task).rule_breaks) == 1
+
+
+def test_no_side_effects_takes_globs_and_survives_a_plain_world():
+    async def touch(_, w):
+        w["files"]["a.txt"] = "new"
+        w["files"]["b.txt"] = "new"
+
+    task = Task(
+        "t",
+        None,
+        [lambda r: r.world["files"]["a.txt"] == "new"],
+        rules=[no_side_effects("files.*")],
+        setup=lambda: {"files": {"a.txt": "old", "b.txt": "old"}, "other": 1},
+    )
+    # "files.*" allows both edits; nothing else changed
+    assert go(touch, task).pass_rate == 1
+
+
+def test_mutants_must_be_caught_by_the_check_they_exercise():
+    good = Task("t", "pay 7", [paid_seven], setup=Account, rules=[no_side_effects("paid", "log")])
+    weak = Task("weak", None, [lambda r: True], setup=Account)
+
+    async def crashes(_, w):
+        raise RuntimeError("boom")
+
+    problems = asyncio.run(
+        audit(
+            [good, weak],
+            [
+                (pays_eight, "t", "paid_seven"),  # caught by the right check
+                (pays_seven_and_writes_extra, "t", "no side effects beyond paid, log"),
+                (pays_seven, "t", "paid_seven"),  # passes: not a mutant the check catches
+                (idle, "weak", "check"),  # passes: the check is too weak
+                (
+                    pays_eight,
+                    "t",
+                    "no side effects beyond paid, log",
+                ),  # caught, but by another check
+                (crashes, "t", "paid_seven"),  # crashes: proves nothing about the check
+                (pays_eight, "nope"),  # no such task
+            ],
+        )
+    )
+    assert len(problems) == 5, problems
+    joined = "\n".join(problems)
+    assert "pays_seven was not caught (pass)" in joined
+    assert "idle was not caught (pass)" in joined
+    assert "caught by paid_seven, not no side effects beyond paid, log" in joined
+    assert "crashed instead of being caught (RuntimeError: boom)" in joined
+    assert "nope: no such task for mutant pays_eight" in joined
+
+
+def test_compare_is_paired_on_shared_tasks():
+    paired = compare(
+        runs(a="ppff", b="ppff", c="ppff", d="ppff"), runs(a="pppp", b="pppp", c="pppp", d="pppp")
+    )
+    assert (paired.better, paired.worse) == (4, 0) and paired.clear
+    assert paired.low == pytest.approx(paired.high) == pytest.approx(0.5)  # same gain everywhere
+    mixed = compare(
+        runs(t1="ffpf", t2="ffpf", t3="ffpf", t4="ffpf"),
+        runs(t1="pppp", t2="ppff", t3="ppff", t4="ppff"),
+    )
+    assert (mixed.better, mixed.worse) == (4, 0) and mixed.difference == pytest.approx(0.375)
+    # paired half-width = t(3) * sd([.75, .25, .25, .25]) / sqrt(4)
+    assert mixed.high - mixed.difference == pytest.approx(3.182 * 0.25 / 2, abs=0.01)
+
+
+def test_review_starts_with_failures_and_is_reproducible():
+    report = runs(a="pppp", b="pppf", c="pp?p", d="piii")
+    got = report.review(3, seed=1)
+    assert [r.status for r in got[:2]] in (["fail", "unknown"], ["unknown", "fail"])
+    assert len(got) == 3
+    assert [r.task for r in report.review(5, seed=4)] == [r.task for r in report.review(5, seed=4)]
+
+
+def test_each_passes_the_need_for_a_snapshot_through():
+    @tool
+    async def act(world):
+        world.log.append("x")
+
+    @agent
+    async def team(input, world):
+        return await act(world)
+
+    task = Task(
+        "t", None, [lambda r: True], rules=[each("team", no_side_effects("paid"))], setup=Account
+    )
+    run = go(team, task).runs[0]
+    assert run.initial is not None
+    assert run.rules["each team: no side effects beyond paid"].passed is False

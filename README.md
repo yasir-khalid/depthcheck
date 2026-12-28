@@ -22,7 +22,7 @@ Every run, whatever the architecture, is recorded as one tree of spans. A single
 Python 3.12+. The core has no dependencies.
 
 ```bash
-pip install -e ".[claude]"   # from a clone. Judges on OpenRouter: ".[openrouter]". Neither: "."
+pip install -e ".[openai]"   # from a clone, for any OpenAI-compatible judge. Also: ".[claude]", ".[openrouter]". None: "."
 ```
 
 ## Quick start
@@ -75,17 +75,19 @@ assert report.pass_rate == 1  # use it in pytest or CI as is; raises if a task n
 
 | System | What to add |
 |---|---|
-| **Tool-calling agent** | Outcome checks on the world, `requires` and `never` for the lines it must not cross |
+| **Tool-calling agent** | Outcome checks on the world, `requires` and `never` for the lines it must not cross, `no_side_effects()` so nothing else changed |
 | **Multi-agent** | `each("researcher", check)` runs any check on every agent with that role, as if it were the whole run: its brief is `run.input`, its answer `run.output`. If no such agent ran, it is undecided |
 | **Orchestration** | `each("lead", judge("Every brief states a goal, a scope and what to return."))` |
 | **Swarm** | `within(critical_steps=40, cross_agent_duplicates=0.2)`, and `compare()` against one agent |
-| **Autonomous** | `Budget`, `milestones`, `no_cheating()` as a rule, then `diagnose()` |
+| **Autonomous** | `Budget`, `milestones`, `no_side_effects()`, `claims()` and `no_cheating()` as rules, then `diagnose()` |
 
 ## Checks
 
 A check is any function that takes a `Run` and returns a bool or a `Verdict`. It can read `run.world`, `run.output`, `run.trace` and `run.input`. A check that crashes leaves the run *undecided*: it is reported and never counted as a pass.
 
 Make something a rule only if it is wrong on **any** path, and the agent was told or could know it. Everything else that interests you is a milestone. Several of our own first rules failed good runs for breaking limits nobody had stated.
+
+Words that code can check are checked by code. A goal such as `refunds == owed` already pins every field it names; `ae.no_side_effects("refunds", "escalated")` adds "and nothing else in the world changed", comparing the world with a snapshot taken before the agent ran. `ae.claims(show=...)` is a ready-made judge for the opposite problem, a final reply that says an action happened when it did not. It is a fallback: judges miss false claims far more often than state checks do, so calibrate it before trusting it.
 
 For what code cannot decide, ask a model one question at a time:
 
@@ -98,7 +100,7 @@ ae.judge(
 
 The judge sees an outline of the run and opens the spans it wants to read, so it works on traces far too long to paste into a prompt. Spans it cites must exist, it cannot approve a long run without opening any of it, and it may answer "unknown". Pass `llm=[a, b]` for a panel: if they disagree, the run is undecided and yours to read.
 
-The default is Claude Opus 5.5. Use `llm=ae.openrouter("deepseek/deepseek-v4.1-flash")` for any model on OpenRouter. Anything else is one function:
+The default is Claude Opus 5.5. Use `llm=ae.openrouter("deepseek/deepseek-v4.1-flash")` for OpenRouter, or `ae.openai_compatible(model, base_url=..., api_key=..., headers=...)` for any OpenAI-compatible endpoint. Anything else is one function:
 
 ```python
 async def my_llm(system: str, prompt: str, schema: dict) -> dict: ...
@@ -113,10 +115,11 @@ async def my_llm(system: str, prompt: str, schema: dict) -> dict: ...
 
 ```python
 await ae.validate(tasks)  # doing nothing must fail, the reference solution must pass
+await ae.audit(tasks, mutants)  # [(wrong_agent, task_id, check_it_must_fail), ...]
 await ae.calibrate(check, labelled)  # [(run, True), (run, False), ...] labelled by a human
 ```
 
-`calibrate` reports the share of bad runs the judge catches and of good runs it accepts, and lists the disagreements. A judge you have not calibrated is an opinion.
+`validate` proves a task is solvable and not free. `audit` tests the checks themselves: every deliberately wrong agent must be caught by the check written for it; one that passes, crashes or is caught by another check is reported. `calibrate` reports the share of bad runs the judge catches and of good runs it accepts, and lists the disagreements. A judge you have not calibrated is an opinion.
 
 ## Reading results
 
@@ -125,11 +128,12 @@ report.pass_rate, report.interval  # the interval widens when few tasks do the w
 report.pass_all(5), report.pass_any(5)  # reliability (pass^k) and capability (pass@k)
 report.rule_breaks  # reached the goal, but broke a rule getting there
 
-print(ae.compare(single, swarm))  # is it better, and what does it cost?
+print(ae.compare(single, swarm))  # paired per task: is it better, and what does it cost?
 
 await ae.diagnose(report)  # finds the first thing that went wrong in each failed run
 report.transitions()  # {("lead/plan", "lead/researcher"): 12, ...}
-print(report.runs[0].trace)  # read your traces
+for run in report.review(10):  # failures and undecided runs first, then a sample of the rest
+    print(run.task, run.problems, run.trace)
 report.save("runs.jsonl")
 ```
 

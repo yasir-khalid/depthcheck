@@ -150,3 +150,23 @@ Our 72 out of 72 therefore shows that the judges work on obvious cases, and not 
 5. **Budget warnings and a shared board** (6). One failure so far, so it can wait.
 
 Test each change against the current version with `compare`, one at a time. LangChain's result shows why: a large gain, and no way to tell which change earned it.
+
+## Status after the second literature pass and v0.2 experiments
+
+- **1 (says it acted, did not):** `ae.claims()` added to the library as a calibrated judge
+  fallback. The stronger fix — an editable verdict per memo with a finish gate on `submit_audit` —
+  is implemented in `evals/audit.py` and measured against the old flag-based suite on the same
+  model and piles (see the README). The finish gate lives in the eval harness and in
+  `docs/synthesis.md`, not in the library.
+- **2 (cannot take it back):** `set_verdict` can be changed until submission; the old permanent
+  `flag` suite stays as the control.
+- **3 (long lists):** one recorded verdict per memo, "fine" included, is now part of the ledger
+  suite.
+- **4 (cannot give up):** `cannot_complete(reason, evidence)` added to the coder suite, offered on
+  all four tasks (on the three solvable ones, calling it fails a rule); measured against the old
+  coder.
+- **6 (loops):** not changed beyond what budgets already do.
+- **7 (thin evidence):** not yet: no human labels, still 4–8 tasks per suite. `ae.audit()` now
+  runs every suite's mutants through the library.
+- New from the literature: `no_side_effects()` (frame conditions), paired `compare()`,
+  `Report.review()`. See [synthesis.md](synthesis.md).

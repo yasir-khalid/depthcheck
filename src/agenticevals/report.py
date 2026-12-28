@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import random
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from math import comb, sqrt
 from pathlib import Path
-from statistics import mean, variance
+from statistics import mean, stdev, variance
 
 from .core import Run
 
@@ -105,6 +106,18 @@ class Report:
         """(last good step, first failing step) -> how often. Run diagnose() first."""
         return Counter((r.cause.after, r.cause.step) for r in self.runs if r.cause and r.cause.span)
 
+    def review(self, n: int = 10, *, seed: int = 0) -> list[Run]:
+        """A sample of runs to read by hand: failures and undecided first, then the rest.
+
+        Read about 100 traces, at least 30 of them by hand; a suite nobody has read is a guess.
+        """
+        dice = random.Random(seed)
+        bad = [r for r in self.runs if r.status in ("fail", "unknown")]
+        rest = [r for r in self.runs if r.status not in ("fail", "unknown")]
+        dice.shuffle(bad)
+        dice.shuffle(rest)
+        return (bad + rest)[:n]
+
     def save(self, path: str | Path) -> None:
         """One run per line, with its full trace. Worlds are not saved."""
         with Path(path).open("w", encoding="utf-8", errors="backslashreplace") as f:
@@ -184,6 +197,8 @@ class Comparison:
     low: float
     high: float
     metrics: dict[str, tuple[float, float]]
+    better: int = 0  # tasks where b scored higher
+    worse: int = 0  # tasks where b scored lower
 
     @property
     def difference(self) -> float:
@@ -197,7 +212,8 @@ class Comparison:
     def __str__(self) -> str:
         out = [
             f"pass rate {self.a:.0%} -> {self.b:.0%}: {self.difference:+.0%} "
-            f"(95% interval {self.low:+.0%} to {self.high:+.0%}, {self.tasks} tasks)"
+            f"(95% interval {self.low:+.0%} to {self.high:+.0%}, {self.tasks} tasks; "
+            f"better on {self.better}, worse on {self.worse})"
             + ("" if self.clear else ", not a clear difference")
         ]
         for name in (
@@ -220,19 +236,34 @@ def compare(a: Report, b: Report) -> Comparison:
     """Is `b` better than `a`, and what does it cost? Use it for any change, including the
     question every multi-agent system owes an answer to: does it beat one agent?
 
-    The interval treats the two reports as independent, which is cautious when they share tasks.
+    The two systems are compared *paired*: for each shared task, b's pass rate minus a's, then a
+    t-interval over those differences. Pairing removes the spread between tasks, which is usually
+    the largest source of noise. With a single shared task it falls back to independent intervals.
+    If every task shows the same difference the interval collapses to that difference; that is a
+    property of the paired t-interval, not a promise about tasks you have not tried.
     """
     shared = a.by_task.keys() & b.by_task.keys()
     if not shared:
         raise ValueError("the reports have no task in common")
     a, b = (Report([r for r in x.runs if r.task in shared]) for x in (a, b))
-    pa, pb, (la, ha), (lb, hb) = a.pass_rate, b.pass_rate, a.interval, b.interval
-    d, ma, mb = pb - pa, a.metrics(), b.metrics()
+    pa, pb, ma, mb = a.pass_rate, b.pass_rate, a.metrics(), b.metrics()
+    d = pb - pa
+    diffs = [_rate(b.by_task[t]) - _rate(a.by_task[t]) for t in shared]
+    better, worse = sum(x > 0 for x in diffs), sum(x < 0 for x in diffs)
+    if len(diffs) > 1:
+        half = _t95(len(diffs) - 1) * stdev(diffs) / sqrt(len(diffs))
+        low, high = max(-1.0, d - half), min(1.0, d + half)
+    else:  # one task: trials are all there is, so be as cautious as two independent reports
+        (la, ha), (lb, hb) = a.interval, b.interval
+        low = d - sqrt((pb - lb) ** 2 + (ha - pa) ** 2)
+        high = d + sqrt((hb - pb) ** 2 + (pa - la) ** 2)
     return Comparison(
         tasks=len(shared),
         a=pa,
         b=pb,
-        low=d - sqrt((pb - lb) ** 2 + (ha - pa) ** 2),
-        high=d + sqrt((hb - pb) ** 2 + (pa - la) ** 2),
+        low=low,
+        high=high,
         metrics={k: (ma[k], mb[k]) for k in ma},
+        better=better,
+        worse=worse,
     )

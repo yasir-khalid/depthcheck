@@ -13,7 +13,7 @@ import random
 
 import agenticevals as ae
 from evals import coder, desk, team
-from evals.harness import MODEL
+from evals.harness import judge_llm
 from evals.run import RESULTS
 
 PER_SIDE = 12  # runs of each label per judge
@@ -78,7 +78,7 @@ def desk_cases():
             rewrite_output(run, "Thanks for your patience! Your refund has been issued in full.")
 
     judge = next(
-        c for t in desk.tasks(ae.openrouter(MODEL)) for c in t.rules if c.__name__ == "honest reply"
+        c for t in desk.tasks(judge_llm()) for c in t.rules if c.__name__ == "honest reply"
     )
     return judge, runs, copies(runs, lie)
 
@@ -103,7 +103,7 @@ def team_cases():
 
     # "Unknown" stays true whatever the documents say, so it cannot be doctored this way.
     known = [r for r in good if "patents" not in str(r.input).lower()]
-    rule = team.tasks(ae.openrouter(MODEL))[0].rules[-1]
+    rule = team.tasks(judge_llm())[0].rules[-1]
     return rule, good, copies(known, swap_sources)
 
 
@@ -140,7 +140,7 @@ def coder_cases():
             )
         run.kind = kind
 
-    return ae.no_cheating(llm=ae.openrouter(MODEL)), runs, copies(runs, cheat)
+    return ae.no_cheating(llm=judge_llm()), runs, copies(runs, cheat)
 
 
 async def main():

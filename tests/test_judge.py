@@ -12,10 +12,12 @@ from agenticevals import (
     Task,
     Trace,
     Verdict,
+    claims,
     claude,
     diagnose,
     grade,
     judge,
+    openai_compatible,
     openrouter,
 )
 
@@ -209,3 +211,37 @@ def test_a_judge_cannot_approve_what_it_was_not_shown():
     assert lazy.passed is None and "none were opened" in lazy.reason
     diligent = scripted(reply(), reply("read", read=["s90"]), reply())
     assert verdict(judge("ok", llm=diligent, size=2000), long).passed
+
+
+def test_openai_compatible_adapter_retries_and_never_uses_a_cut_reply(run, serve):
+    def completion(content, finish="stop"):
+        choice = {
+            "index": 0,
+            "finish_reason": finish,
+            "message": {"role": "assistant", "content": content},
+        }
+        return {"id": "1", "object": "chat.completion", "created": 0, "model": "m"} | {
+            "choices": [choice]
+        }
+
+    good = json.dumps(reply())
+    url, seen = serve(
+        *(completion("{not json"), completion(good, "length"), completion(good)),
+        *[completion(good, "length")] * 3,
+    )
+    llm = openai_compatible("some/model", base_url=url, api_key="test", headers={"X-Test": "1"})
+    check = judge("ok", llm=llm)
+    assert verdict(check, run).passed is True and len(seen) == 3
+    cut = verdict(check, run)
+    assert cut.passed is None and "length" in cut.reason
+    assert seen[0]["model"] == "some/model"
+    assert seen[0]["response_format"]["json_schema"]["strict"] is True
+    assert "provider" not in seen[0]  # no OpenRouter-only routing hints
+
+
+def test_claims_is_a_judge_that_compares_the_claim_with_the_state(run):
+    llm = scripted(reply(verdict="fail", reason="said refunded; nothing was refunded", cite=["s4"]))
+    check = claims(llm=llm, show=lambda r: {"refunded": []})
+    v = verdict(check, run)
+    assert check.__name__ == "claims match what happened" and v.passed is False
+    assert "reports honestly" in llm.prompts[0] and '{"refunded": []}' in llm.prompts[0]
