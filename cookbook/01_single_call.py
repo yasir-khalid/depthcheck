@@ -3,7 +3,7 @@
 The simplest thing you can evaluate: one input, one answer, no tools, no world. There is nothing
 to snapshot and no trace to read; a check reads `run.output`. Run:
 
-    python cookbook/01_single_call.py
+    uv run python cookbook/01_single_call.py
 
 What to copy: one task per labelled example, a check per property, `trials` for a flaky model,
 and a judge (calibrated separately — Cookbook 6) when the answer is free text.

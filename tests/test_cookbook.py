@@ -59,6 +59,8 @@ EXPECT = {
         "no-order-given",
         "wrong-number",
         "pass rate 100%",
+        "forgetful agent on no-order-given: pass",
+        "milestones 0%",
     ],
     "08_judges.py": [
         "Calibration of the grounded judge",

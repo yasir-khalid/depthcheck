@@ -3,7 +3,7 @@
 The lead does not do the work. It writes a brief, hands it to the right specialist, reads the
 reply, and may hand it on again. What matters at this level: were the handoffs right, did the
 report match the specialists' findings, and did anyone act on a ticket twice?
-Run: `python cookbook/04_orchestration.py`
+Run: `uv run python cookbook/04_orchestration.py`
 
 What to copy: a whole-run rule on handoffs (`requires` across agents), `each("lead", ...)` to
 grade the orchestrator's own briefs and messages, dedupe checks via `within`, and

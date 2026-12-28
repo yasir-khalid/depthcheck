@@ -64,7 +64,7 @@ print(report)
 assert report.pass_rate == 1  # use it in pytest or CI as is; raises if a task never got to run
 ```
 
-`python examples/invoices.py` runs the same checks on a single agent, a swarm, and a swarm that cuts corners. No API key needed.
+`uv run python examples/invoices.py` runs the same checks on a single agent, a swarm, and a swarm that cuts corners. No API key needed.
 
 **Building an eval with an LLM, or reading this as one?** [AGENTS.md](AGENTS.md) has the eight rules, a minimal example and the common mistakes; [llms.txt](llms.txt) is the compact index; [docs/api.md](docs/api.md) is the one-page reference for every public name. `python -m agenticevals` (or `python -c "import agenticevals as ae; help(ae)"`) prints the same guide as the module docstring.
 
@@ -248,15 +248,19 @@ the realistic wrong ones. The [cookbook README](cookbook/README.md) says what to
 
 ## Live suites
 
-`evals/` holds five suites, one per level, that run real agents. They use [OpenRouter](https://openrouter.ai) by default, or OpenCode Go's `deepseek-v4.1-flash` with `EVAL_BACKEND=opencode` (which reads the local OpenCode credential; see `evals/opencode_go.py`):
+`evals/` holds the live suites (labs): five levels across thirteen systems, all built on the public API. [evals/README.md](evals/README.md) lists every system and command. They use [OpenRouter](https://openrouter.ai) by default, or OpenCode Go's `deepseek-v4.1-flash` with `EVAL_BACKEND=opencode` (which reads the local OpenCode credential; see `evals/opencode_go.py`):
 
 ```bash
 export OPENROUTER_API_KEY=...
-uv run python -m evals.run desk --trials 5   # or any suite in evals/run.py; none for all
+uv run python -m evals.run desk --trials 5   # any key from evals/README.md; none runs all thirteen
 EVAL_BACKEND=opencode EVAL_PREFIX=oc- uv run python -m evals.run audit-ledger-swarm --trials 5
-uv run python -m evals.judges                # test the judges on doctored traces
+uv run python -m evals.judges                # judge calibration on doctored traces (needs desk, team, coder traces)
 EVAL_BACKEND=opencode uv run python -m evals.claims_test   # after desk + audit-swarm: calibrate claims on their traces
 ```
+
+The results below were recorded on 28 December 2026 with library versions 0.1–0.2; later releases
+added features and tests without changing these suites' tasks or checks. Saved traces and the
+checks they came from are described in [evals/results/README.md](evals/results/README.md).
 
 ### First run: five levels, OpenRouter
 

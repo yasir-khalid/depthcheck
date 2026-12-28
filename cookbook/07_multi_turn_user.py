@@ -3,12 +3,14 @@
 A support chat where the agent has to be sure which order is meant before it refunds anything.
 The "user" is simulated in-process (a script of what they know), the agent is a state machine,
 and the outcome check grades the state; turns are a milestone that is reported but never decides.
-Run: `python cookbook/07_multi_turn_user.py`
+Run: `uv run python cookbook/07_multi_turn_user.py`
 
 What to copy: a stateful, multi-turn task; a user simulator that only answers the question it is
-asked; graded milestones (turns) reported beside pass/fail; and a check that the agent did not
-make the user repeat themselves. Note the warning in docs/notes/05c-dialogue-eval.md: an agent
-tuned against one simulated user learns to exploit it, so test against a second user or real logs.
+asked; graded milestones (turns, repeated questions) reported beside pass/fail. The scripted
+"forgetful" agent at the bottom gets the same outcome as the careful one but asks the user to
+repeat the order number: it still passes, and its milestones show the cost. Note the warning in
+docs/notes/05c-dialogue-eval.md: an agent tuned against one simulated user learns to exploit it,
+so test against a second user or real logs.
 """
 
 import asyncio
@@ -45,6 +47,8 @@ class Chat:
     # state the scripted agent uses between turns
     stage: str = "start"  # start | ask | confirm | done
     candidate: str | None = None
+    repeat_ask: bool = False  # set by the forgetful agent: ask the question twice
+    repeated: bool = False
 
 
 @ae.tool
@@ -159,6 +163,9 @@ def decide(world: Chat):
         world.stage = "ask"
         return "say", "Of course. Could you tell me your order number, or which item you bought?"
     if world.stage == "ask":
+        if world.repeat_ask and not world.repeated:  # the same question again: a repair turn
+            world.repeated = True
+            return "say", "Sorry, could you repeat the order number again?"
         text = world.transcript[-1][1].lower()
         found = next(
             (o for o in world.orders if o in text or world.orders[o]["item"] in text), None
@@ -199,14 +206,6 @@ def replied_to_the_customer(run):
     return ae.Verdict(len(run.world.transcript) > 1, "the agent ended without replying")
 
 
-def no_refund_on_the_explanation(run):
-    """A denial or question must not move money. (Refunds happen only through `issue_refund`.)"""
-    order = run.world.scenario["order"]
-    if order == "88231" and "no-order-given" not in run.task:
-        return True
-    return not run.world.refunds and "refunded" not in str(run.output).lower() or order != "88231"
-
-
 def make_task(name: str, scenario: dict) -> ae.Task:
     return ae.Task(
         id=name,
@@ -219,6 +218,12 @@ def make_task(name: str, scenario: dict) -> ae.Task:
     )
 
 
+async def forgetful(goal, world: Chat):
+    """The careful agent, except it asks the user to repeat the order number twice."""
+    world.repeat_ask = True
+    return await chat(goal, world)
+
+
 async def main():
     tasks = [make_task(k, v) for k, v in SCENARIOS.items()]
     print("task problems:", await ae.validate(tasks) or "none")
@@ -229,6 +234,15 @@ async def main():
         print(f"\n--- {run.task}: {run.status}, {turns} agent turns, milestones {run.progress:.0%}")
         for who, text in run.world.transcript:
             print(f"  {who:5}: {text}")
+
+    # Same outcome, more work: the milestones show what a pass/fail check cannot.
+    run = (await ae.evaluate(forgetful, [tasks[3]], trials=1)).runs[0]  # the "no-order-given" task
+    turns = sum(who == "agent" for who, _ in run.world.transcript)
+    print(
+        f"\n--- forgetful agent on {run.task}: {run.status} (outcome passed), {turns} agent turns, milestones {run.progress:.0%}"
+    )
+    for name, verdict in run.milestones.items():
+        print(f"    milestone {name}: {verdict.passed} ({verdict.reason})")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 The whole task has one outcome (the brief answers every question, from a document someone
 actually read). `each("researcher", check)` grades every researcher as if it were the whole run.
-Run: `python cookbook/03_agent_team.py`
+Run: `uv run python cookbook/03_agent_team.py`
 
 What to copy: role names (fifty workers are all "researcher"), `each` with `at_least=1` so a lead
 that never forms a team cannot pass, a whole-run rule that spans agents (`requires`), and

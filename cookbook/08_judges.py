@@ -4,7 +4,7 @@ Some properties have no world state to read: a reply that never promises what it
 a summary that matches the run, a researcher's answer that is grounded in the document it read.
 This cookbook shows three things: a `judge` with an extra `show` witness, a `claims` judge as a
 rule, a mixed-family `panel`, and `calibrate` against labelled runs.
-Run: `python cookbook/08_judges.py` (offline: a fake judge stands in for a model).
+Run: `uv run python cookbook/08_judges.py` (offline: a fake judge stands in for a model).
 
 What to copy: one property per judge; give it the evidence it needs with `show`; let it say
 "unknown"; compare it with human labels and read both rates; report the disagreements.

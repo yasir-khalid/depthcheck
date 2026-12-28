@@ -3,7 +3,7 @@
 With `EVAL_BACKEND=openrouter` (the default) the model and judge come from OpenRouter and
 OPENROUTER_API_KEY; with `EVAL_BACKEND=opencode` they come from OpenCode Go (see
 evals/opencode_go.py). Traces land in evals/results/<system>.jsonl; set EVAL_PREFIX to keep a
-run's files apart, e.g. EVAL_PREFIX=oc-.
+run's files apart, e.g. EVAL_PREFIX=oc-. Every system and command is listed in evals/README.md.
 """
 
 import argparse

@@ -1,4 +1,6 @@
-"""One goal, three architectures, the same checks. Runs offline: `python examples/invoices.py`
+"""One goal, three architectures, the same checks.
+
+Runs offline: `uv run python examples/invoices.py`.
 
 The job is to flag every fraudulent invoice. The agents here are scripted stand-ins for models,
 each with a realistic flaw, so you can see how the checks and metrics tell them apart.

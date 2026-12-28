@@ -20,6 +20,11 @@ Start here if you are an LLM writing an eval or editing this repo.
 - [07_multi_turn_user.py](cookbook/07_multi_turn_user.py): chat with a simulated user.
 - [08_judges.py](cookbook/08_judges.py): judge, panel, calibrate, claims.
 
+## Live suites (labs)
+
+- [evals/README.md](evals/README.md): five levels, thirteen systems, backends (OpenRouter / OpenCode Go), commands.
+- [evals/results/README.md](evals/results/README.md): what is saved, what is gitignored.
+
 ## Design and evidence
 
 - [docs/comparison.md](docs/comparison.md): head-to-head with DeepEval, Ragas, LangChain agentevals, Inspect, pydantic_evals, promptfoo, Phoenix, Langfuse, LangSmith, Opik, MLflow, Strands, tau2-bench, Harbor and the OTel GenAI conventions.

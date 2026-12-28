@@ -534,10 +534,18 @@ not in a different API.
 | 6, 7 | `compare()` paired, better/worse counts; `Report.review()` | unit tests; all saved reports |
 | 8 | `openai_compatible()` judge adapter; OpenCode Go backend for the harness | mock-server test; live runs on OpenCode Go |
 
-Deliberately not built, for now: fault/perturbation twins (wanted; needs a careful hook into
-tools), state replay (heavy, environment-specific), early stopping (needs pre-specification),
-provenance hashes per verdict, a rubric or metric catalogue, a sandbox and a web viewer. Those
-are listed with reasons in [next-steps](#what-we-would-do-next).
+Deliberately not built in v0.2: fault twins, state replay (heavy, environment-specific), early
+stopping (needs pre-specification), provenance hashes per verdict, a rubric or metric catalogue,
+a sandbox and a web viewer. Fault twins arrived in v0.4 (`Task(faults=ae.Faults(...))`); the rest
+are still open and listed under [next steps](#what-we-would-do-next).
+
+## What changed in v0.3–v0.5
+
+| Release | Change | Notes |
+|---|---|---|
+| v0.3 | `cookbook/` (eight offline examples, one per agent level), 33 scout notes, coverage assessment | [comparison](comparison.md) came next |
+| v0.4 | `Faults` (deterministic tool faults on a `Task`), `Calibration` gate (2×2, precision, F1, κ, AC1, PPV, `ok`), OTel normalising import + `Trace.to_otel()`, judge `search` action and unread-`fail` block, `cassette` replay, `compare()` improved/regressed lists | from reading 20 libraries, [comparison.md](comparison.md) |
+| v0.5 | readable interface: `{name: check}` dicts for `outcome`/`rules`/`milestones`, `python -m agenticevals` guide (example executed by tests), `AGENTS.md`, `llms.txt`, `docs/api.md`, `__version__`, `py.typed` | `help(ae)` shows the same guide |
 
 ## What the experiments showed
 
@@ -556,28 +564,42 @@ and caveats in the README.
 
 ## What we would do next
 
-1. **Perturbation and fault twins.** `ae.faults(rate=..., tools=[...])` on a `Task`, scored as
-   part of the suite rather than excused as infrastructure. ReliabilityBench's design is
-   reproducible with a seeded per-trial fault plan.
+Open, in rough priority order. Shipped items are noted so the list does not go stale.
+
+1. **Perturbation twins beyond tools.** `Faults` covers tool failures (shipped v0.4). Input
+   paraphrases, reordered steps and context-length twins (ReliabilityBench's ε, CheckList's
+   invariance and directional tests) are still missing: add a `variant_of` / `relation` field on
+   `Task` and a report split by variant.
 2. **A finish-gate helper.** The audit experiment's gate lives in the eval harness. A small
-   library helper (`await ae.unmet(task, run)`) would let any agent loop use the task's own
-   checks — completeness checks only, never answer keys.
-3. **Judge provenance and thresholds.** Record model, prompt hash and calibration numbers with
-   each judge verdict; let reports mark uncalibrated judge passes.
-4. **Human-labelled judge tests.** Take real runs, label both sides blind, report TPR/TNR/κ with
-   intervals, and correct or flag scores where judges are wrong.
+   library helper (`await ae.unmet(task, run)`) would let any agent loop use the task's own checks
+   — completeness checks only, never answer keys.
+3. **Judge provenance.** The calibration gate shipped in v0.4; a content hash tying each `Verdict`
+   to the check source or judge prompt/model still is not stored, so an edited judge cannot
+   invalidate old verdicts automatically.
+4. **Human-labelled judge tests.** Take real runs, label both sides blind (three labels per item),
+   report TPR/TNR/κ with intervals, and correct or flag scores where judges are wrong. Our
+   calibration examples are still small and self-made.
 5. **Larger suites.** 4–8 tasks per suite cannot support a ranking; 20+ per suite and 50+ for a
-   regression gate.
+   regression gate. Known oracle gaps in the coder suite: a query without `ORDER BY` and one
+   rounding to one decimal both pass today (notes 06q, 06v); add data that breaks the coincidence.
 6. **Effect records for side effects.** attempted / committed / unknown, so a crash after a
    write is reported as unknown rather than guessed.
-7. **Fault twins** shipped in v0.4 as `Task(faults=ae.Faults(...))`; **judge search** and the **unread fail** block, **cassette** replay, the **calibration gate**, **OTel import/export normalisation** and per-task `compare` regression lists also shipped. Not built from the repo reading: expected-value verdict provenance, probability-returning judges/cascades, cross-task variance split, task-level rubric fields and hosted tracing UI (see `docs/comparison.md`).
-8. **Diversity for research swarms.** If every worker reads the same sources, agreement is not
-   evidence. `cross_agent_duplicates` already counts identical tool calls; the next step is
-   source-level overlap (how much of each worker's evidence no one else found) and a check that
-   each worker surfaced something distinct. Seed workers with different starting contexts, and
-   grade the provenance they return, not the prose they agree on.
-8. **A validity and measurement layer** from the wider pass: `Report` printing the diagnostic 2×2 (with undecided row, intervals, PPV at deployment prevalence), the reliability bound for zero-failure runs, invalid-run bounds `[S/N, (S+M)/N]`, a harm profile for declared catastrophes, a variance split (`Report.variance()`), a `Plan`/`precheck` with hashes and exposure counts, and trace metadata (runner/regrade/replay levels). None changes the grading API; all change what a score is allowed to claim.
-9. **The rare-context proposals**, cheapest first: `adequacy` (kill matrix per role and coupled
+7. **A validity and measurement layer** from the wider pass: invalid-run bounds
+   `[S/N, (S+M)/N]`, a variance split across tasks, trials, roles and scaffolds (`Report.variance`),
+   the reliability bound for zero-failure runs, a harm profile for declared catastrophes, and
+   pre-registration (`Plan`/`precheck` with hashes and test-exposure counts). Trace metadata for
+   the three levels — rerunnable, regradeable, replayable — belongs here too.
+8. **The rare-context proposals**, cheapest first: `adequacy` (kill matrix per role and coupled
    mutants), `dock` (blind second checker and reference), `soak` (tasks in one session),
    defeaters and "what was not checked" in `audit`, and common-mode error in `calibrate`. See
    [the rare-context section](#what-the-rare-context-pass-found).
+9. **Diversity for research swarms.** If every worker reads the same sources, agreement is not
+   evidence. `cross_agent_duplicates` already counts identical tool calls; the next step is
+   source-level overlap (how much of each worker's evidence no one else found) and a check that
+   each worker surfaced something distinct.
+10. **Atomic claims and rubrics** (from the Ragas/DeepEval reading): decompose a final answer into
+    statements with per-statement verdicts, and let a task carry its own small rubric. Both fit
+    `judge`/`claims` without a new concept.
+11. **Failure taxonomy and incident ledger** (note 06n): a small offline ledger for invalid runs,
+    eval defects and near misses, so failure counts are lower bounds with evidence rather than
+    headlines.

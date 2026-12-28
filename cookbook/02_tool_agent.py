@@ -2,7 +2,7 @@
 
 The common case: an agent acts on a world through tools. Grade the world it leaves behind
 (`outcome`), the lines it must not cross on any path (`rules`), and side effects or claims it
-makes beyond the goal. Run: `python cookbook/02_tool_agent.py`
+makes beyond the goal. Run: `uv run python cookbook/02_tool_agent.py`
 
 What to copy: checks read `run.world`, rules use `requires`/`never`/`no_side_effects`, a
 "nothing to do" task sets `noop_ok=True`, and the scripted agents at the bottom double as the

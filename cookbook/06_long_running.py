@@ -3,7 +3,7 @@
 The job runs over many steps on its own. What matters at this level: a hard budget, the world's
 limits as rules rather than as hopes, side effects outside the goal, claims that match the
 outcome, and — when a run fails — a first-failure diagnosis and a claim check.
-Run: `python cookbook/06_long_running.py`
+Run: `uv run python cookbook/06_long_running.py`
 
 What to copy: `Budget` (seconds, steps), `no_side_effects`, `no_cheating` and `claims` as rules,
 `milestones` for progress, `diagnose()` + `transitions()` on failures, `claims` calibration on

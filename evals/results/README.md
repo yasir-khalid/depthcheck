@@ -1,8 +1,7 @@
 # Saved results
 
 Full traces (`*.jsonl`, one `Run` per line) are written here by the live suites and are not
-committed: they are 30 MB of mostly repeated model output. Regenerate any of them with the
-commands in the main README, for example:
+committed: they are 30 MB of mostly repeated model output. Regenerate any of them with the commands in [../README.md](../README.md), for example:
 
 ```bash
 export OPENROUTER_API_KEY=...

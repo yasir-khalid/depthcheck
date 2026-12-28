@@ -3,7 +3,7 @@
 A swarm is a wide tree: a lead fans out to workers, each works on its own slice, and results are
 merged. Grade it like a team (outcome, rules) and then ask the swarm questions: is the critical
 path shorter, do workers duplicate each other, and does the swarm beat one agent for the money?
-Run: `python cookbook/05_swarm.py`
+Run: `uv run python cookbook/05_swarm.py`
 
 What to copy: `critical_steps` and `cross_agent_duplicates` as reported metrics and, where the
 job states a budget, as `within(...)` rules; `compare(single, swarm)` for the verdict; milestones

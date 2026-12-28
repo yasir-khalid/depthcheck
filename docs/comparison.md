@@ -57,7 +57,7 @@ Symbols: ● first-class, ○ partial / possible with effort, — absent.
 | Synthetic dataset generation | — | ● synthesizer | ● knowledge graph | — | ○ | — | — | — |
 | Sandboxes and containers | — | — | — | — | — | ● | — | — |
 | Required dependencies | none | ~30 | several | ~10 | Node + browser | several | pydantic | server stack |
-| Approximate Python size read | ~2,340 lines | ~29k in metrics | ~41k | ~1.8k | 133 providers, ~60 assertions | ~333k | ~12k | platform |
+| Approximate Python size read | ~2,470 lines | ~29k in metrics | ~41k | ~1.8k | 133 providers, ~60 assertions | ~333k | ~12k | platform |
 
 ## The case: why comparing exact tool calls is the wrong grader for modern agents
 
@@ -120,8 +120,8 @@ agenticevals grades three different things instead:
    `review(n)` to read traces. Most libraries report a mean per metric and nothing else; Inspect
    has reducers and stderr, lm-eval bootstrap stderr, Opik flakiness — none has the task-clustered
    interval plus paired comparison.
-5. **Zero dependencies, MIT, auditable size.** ~2,340 lines Python (1,400 core + judge, export and
-   calibration additions), no API key needed to grade a saved run or test the checks. DeepEval
+5. **Zero dependencies, MIT, auditable size.** ~2,470 lines of Python, no API key needed to
+   grade a saved run or test the checks. DeepEval
    brings ~30 dependencies, promptfoo a Node/browser stack, Langfuse/MLflow/Phoenix a server.
 6. **Standards at the boundary.** It understands OTel GenAI spans (plus OpenInference and
    Langfuse fallbacks), unwraps semconv tool results, counts usage on model spans only, and

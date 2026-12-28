@@ -139,3 +139,30 @@ The readable interface: easier for people to scan and for LLMs to navigate.
 
 - `Task.rules` (and `outcome`/`milestones`) as a dict now work everywhere: final-rule checks after an
   outage, initial-state snapshot detection, and `audit` expecting a named check.
+
+## v0.5.1 — 29 December 2026
+
+Sync pass: every guide, cookbook and live-suite doc checked against the code.
+
+### Changed
+
+- **Live suites documented**: new `evals/README.md` lists the five levels, all thirteen systems,
+  both backends, every command and the comparisons `evals/run.py` prints. The main README's
+  "Live suites" section now points to it, says "thirteen systems" (not "five suites"), and notes
+  the library versions (0.1–0.2) the recorded results came from. `evals/run.py` and
+  `evals/results/README.md` point to `evals/README.md`.
+- **Cookbook 7** now includes a "forgetful" agent that asks the user to repeat the order number:
+  same outcome, milestones 0%, so the graded-score claim in `cookbook/README.md` is actually shown.
+  Removed a dead helper. Run commands in every cookbook docstring, the cookbook README and
+  `examples/invoices.py` use `uv run python ...` consistently.
+- **README / AGENTS.md / llms.txt / docs**: `docs/synthesis.md` next steps rewritten to match what
+  shipped in v0.4–v0.5 (fault twins, calibration gate, OTel, judge search, cassette) and what is
+  still open; `docs/failure-patterns.md` records the confirmed coder-suite oracle gaps; AGENTS.md
+  test count claim removed, `src/agenticevals/` map and example list corrected; comparison line
+  counts updated to ~2,470; `llms.txt` indexes the live suites.
+- **`tests/test_docs.py`**: verifies the README, AGENTS.md and docs/api.md examples execute and
+  pass, relative links resolve, every public name appears in `docs/api.md`, every cookbook is
+  listed in `cookbook/README.md`, and every system in `evals/run.py` is documented in
+  `evals/README.md`.
+
+126 tests, CI green.

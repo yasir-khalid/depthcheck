@@ -14,11 +14,11 @@ the cookbook file closest to the agent you are evaluating.
 | `docs/api.md` | One-page API reference with signatures, semantics and common mistakes |
 | `docs/comparison.md` | Head-to-head with 20 evaluation/tracing libraries: what we took, what we refuse |
 | `docs/synthesis.md`, `docs/notes/` | Research evidence behind the design |
-| `cookbook/README.md` | Eight runnable examples, from a single model call to an overnight agent |
-| `src/agenticevals/` | The library: `core.py` (Task/Run/Verdict/evaluate/grade/validate/audit), `checks.py` (requires/never/within/no_side_effects/each/calibrate), `judge.py` (judge/claims/no_cheating/diagnose/adapters), `report.py` (Report/compare), `trace.py` (Span/Trace/Budget/Faults/agent/tool/span) |
-| `tests/` | 115+ offline tests (no API calls); `tests/test_cookbook.py` runs every cookbook as a script |
-| `evals/` | Live suites with real models (optional, needs an API key) |
 | `examples/invoices.py` | Offline demo: one agent, a swarm, a corner-cutting swarm |
+| `cookbook/README.md` | Eight runnable examples, from a single model call to an overnight agent |
+| `src/agenticevals/` | The library: `core.py` (Task/Run/Verdict/evaluate/grade/validate/audit), `checks.py` (requires/never/within/no_side_effects/each/calibrate), `judge.py` (judge/claims/no_cheating/diagnose/adapters), `report.py` (Report/compare), `trace.py` (Span/Trace/Budget/Faults/agent/tool/span), `__main__.py` (`python -m agenticevals` prints the guide) |
+| `tests/` | Offline tests, no API calls (`tests/test_cookbook.py` runs every cookbook as a script; `tests/test_evals.py` validates the live suites) |
+| `evals/` | Live suites / labs with real models: see `evals/README.md` (optional, needs an API key) |
 
 ## How to build an eval (the 8 rules)
 

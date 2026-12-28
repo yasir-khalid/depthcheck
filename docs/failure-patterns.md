@@ -170,3 +170,17 @@ Test each change against the current version with `compare`, one at a time. Lang
   runs every suite's mutants through the library.
 - New from the literature: `no_side_effects()` (frame conditions), paired `compare()`,
   `Report.review()`. See [synthesis.md](synthesis.md).
+
+## Later (v0.4–v0.5)
+
+- Tool-fault twins shipped as `Task(faults=ae.Faults(...))`; `claims` still a judge fallback, and the
+  editable verdict + submit environment still lives in `evals/audit.py` (harness side), not in the
+  library.
+- Judge calibration gained a gate (2×2, precision, F1, κ, AC1, PPV at a base rate), judge search
+  over long traces, and a cassette for replay; see [api.md](api.md).
+- Two oracle gaps in the coder suite were confirmed by later scouts (notes 06q, 06v) and are
+  deliberately left in the frozen tasks: a `report.sql` without `ORDER BY user` passes the
+  "longest streak" hidden data, and a query using `round(..., 1)` passes "a test that is wrong" —
+  the hidden inputs never exercise those clauses. Planned fix: hidden data that breaks the
+  coincidence; do not change the suite silently after scores were recorded.
+- Row 7 (thin evidence) is unchanged: still 4–8 tasks per suite and no human-labelled judge set.

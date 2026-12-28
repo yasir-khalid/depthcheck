@@ -89,7 +89,7 @@ from .judge import (
 from .report import Report, compare
 from .trace import Budget, BudgetExceeded, Faults, Span, Trace, agent, send, span, tool
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 __all__ = [
     "Budget", "BudgetExceeded", "Cause", "Faults", "Report", "Run", "Span", "Task", "Trace",
