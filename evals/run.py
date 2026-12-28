@@ -77,7 +77,9 @@ async def main():
     for a, b in COMPARE:
         if {a, b} <= reports.keys():
             print(f"=== {a} -> {b}\n{ae.compare(reports[a], reports[b])}\n")
-    total = sum(r.metrics().get("cost", 0) * len(r.runs) for r in reports.values())
+    total = sum(
+        x.trace.metrics()["cost"] for r in reports.values() for rs in r.by_task.values() for x in rs
+    )
     print(f"list cost of these runs: {total:.4f}; served by: {dict(providers.most_common())}")
 
 

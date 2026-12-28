@@ -144,16 +144,16 @@ async def react(
         messages = list(new)
         for _ in range(max_turns):
             msg = await chat(messages, specs, new)
-            messages.append(
-                msg.model_dump(exclude_none=True, include={"role", "content", "tool_calls"})
-            )
+            said = msg.model_dump(exclude_none=True, include={"role", "content", "tool_calls"})
+            said.setdefault("content", "")  # content=None is not accepted by every endpoint
+            messages.append(said)
             if not msg.tool_calls:
                 trouble = gate(world) if gate else None
                 if not trouble:
                     me.output = msg.content or ""
                     return me.output
                 with ae.span("gate", "finish gate", trouble) as g:
-                    g.output = "sent back to the agent"
+                    g.output = {"sent_back": trouble, "rejected answer": msg.content or ""}
                 new = [{"role": "user", "content": f"Not finished. {trouble}"}]
                 messages += new
                 continue

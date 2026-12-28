@@ -264,18 +264,30 @@ def state_of(x: Any, _inside: tuple[int, ...] = ()) -> Any:
     nxt = (*_inside, id(x))
     try:
         if isinstance(x, dict):
-            return {str(k): state_of(v, nxt) for k, v in x.items()}
+            return {k: state_of(v, nxt) for k, v in x.items()}
         if isinstance(x, (list, tuple)):
             return [state_of(v, nxt) for v in x]
         if isinstance(x, (set, frozenset)):
             return sorted((state_of(v, nxt) for v in x), key=repr)
         if dataclasses.is_dataclass(x) and not isinstance(x, type):
             return {f.name: state_of(getattr(x, f.name), nxt) for f in dataclasses.fields(x)}
+        data: dict[Any, Any] = {}
         if hasattr(x, "__dict__"):
-            return {k: state_of(v, nxt) for k, v in vars(x).items() if not k.startswith("__")}
+            data = {k: state_of(v, nxt) for k, v in vars(x).items() if not k.startswith("__")}
+        slots = [n for c in type(x).__mro__ for n in _slot_names(c)]
+        for name in slots:
+            if hasattr(x, name):
+                data[name] = state_of(getattr(x, name), nxt)
+        if data or hasattr(x, "__dict__") or slots:
+            return data
         return repr(x)
     except Exception as e:
         return f"<unreadable {type(x).__name__}: {type(e).__name__}>"
+
+
+def _slot_names(cls: type) -> list[str]:
+    names = getattr(cls, "__slots__", ())
+    return [names] if isinstance(names, str) else list(names)
 
 
 def text(x: Any) -> str:

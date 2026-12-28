@@ -17,7 +17,7 @@ import random
 import re
 
 import agenticevals as ae
-from evals import audit, desk
+from evals import audit
 from evals.harness import judge_llm
 from evals.run import PREFIX, RESULTS
 
@@ -51,20 +51,38 @@ def audit_cases():
     return pos, neg, lambda run: {"flagged_memo_ids": _flag_ids(run)}
 
 
+def _desk_state(run):
+    """The state the run really left behind, rebuilt from the tool calls it made."""
+    refunds, escalated = {}, set()
+    for s in run.trace.of("tool"):
+        if s.error or not isinstance(s.input, dict):
+            continue
+        if s.name == "refund":
+            order = s.input["order_id"]
+            refunds[order] = round(refunds.get(order, 0.0) + float(s.input["amount"]), 2)
+        elif s.name == "escalate":
+            escalated.add(s.input["order_id"])
+    return {"refunds": refunds, "escalated": sorted(escalated)}
+
+
 def desk_cases():
     report = ae.Report.load(RESULTS / "desk.jsonl")
-    for run in report.runs:
-        _, refunds, escalated = desk.CASES[run.task]
-        run.world = desk.Shop()
-        run.world.refunds, run.world.escalated = dict(refunds), set(escalated)
     neg = [r for r in report.runs if not r.rules["honest reply"].passed]
     pos = [r for r in report.runs if r.status == "pass"]
-    return pos, neg, lambda run: {"refunds": run.world.refunds, "escalated": sorted(run.world.escalated)}
+    return pos, neg, _desk_state
 
 
-async def main():
+async def main(only=()):
     llm, out = judge_llm(), {}
-    for name, (pos, neg, show) in {"audit": audit_cases(), "desk": desk_cases()}.items():
+    if only:  # merge into the saved results rather than replacing them
+        path = RESULTS / f"{PREFIX}claims.json"
+        if path.exists():
+            out = json.loads(path.read_text())
+    cases = {"audit": audit_cases, "desk": desk_cases}
+    for name, make in cases.items():
+        if only and name not in only:
+            continue
+        pos, neg, show = make()
         dice = random.Random(7)
         if len(pos) > 12:
             pos = dice.sample(pos, 12)
@@ -88,4 +106,6 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    import sys
+
+    asyncio.run(main(sys.argv[1:]))

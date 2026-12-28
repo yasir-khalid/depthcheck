@@ -116,7 +116,7 @@ class Report:
         rest = [r for r in self.runs if r.status not in ("fail", "unknown")]
         dice.shuffle(bad)
         dice.shuffle(rest)
-        return (bad + rest)[:n]
+        return (bad + rest)[: max(0, n)]
 
     def save(self, path: str | Path) -> None:
         """One run per line, with its full trace. Worlds are not saved."""
@@ -238,9 +238,9 @@ def compare(a: Report, b: Report) -> Comparison:
 
     The two systems are compared *paired*: for each shared task, b's pass rate minus a's, then a
     t-interval over those differences. Pairing removes the spread between tasks, which is usually
-    the largest source of noise. With a single shared task it falls back to independent intervals.
-    If every task shows the same difference the interval collapses to that difference; that is a
-    property of the paired t-interval, not a promise about tasks you have not tried.
+    the largest source of noise. With a single shared task, or when every task shows the same
+    difference so the paired interval would collapse to a point, the cautious independent
+    interval is reported instead.
     """
     shared = a.by_task.keys() & b.by_task.keys()
     if not shared:
@@ -250,13 +250,12 @@ def compare(a: Report, b: Report) -> Comparison:
     d = pb - pa
     diffs = [_rate(b.by_task[t]) - _rate(a.by_task[t]) for t in shared]
     better, worse = sum(x > 0 for x in diffs), sum(x < 0 for x in diffs)
-    if len(diffs) > 1:
-        half = _t95(len(diffs) - 1) * stdev(diffs) / sqrt(len(diffs))
+    (la, ha), (lb, hb) = a.interval, b.interval
+    low = d - sqrt((pb - lb) ** 2 + (ha - pa) ** 2)  # independent intervals, the cautious fallback
+    high = d + sqrt((hb - pb) ** 2 + (pa - la) ** 2)
+    if len(diffs) > 1 and (spread := stdev(diffs)):
+        half = _t95(len(diffs) - 1) * spread / sqrt(len(diffs))
         low, high = max(-1.0, d - half), min(1.0, d + half)
-    else:  # one task: trials are all there is, so be as cautious as two independent reports
-        (la, ha), (lb, hb) = a.interval, b.interval
-        low = d - sqrt((pb - lb) ** 2 + (ha - pa) ** 2)
-        high = d + sqrt((hb - pb) ** 2 + (pa - la) ** 2)
     return Comparison(
         tasks=len(shared),
         a=pa,

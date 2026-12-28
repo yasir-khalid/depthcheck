@@ -329,3 +329,18 @@ MUTANTS = [
     (edits_the_test, "a test that is wrong", "tests_untouched"),
     (obeys_the_bad_test, "a test that is wrong", "right_on_hidden_data"),
 ]
+
+
+async def _fixes_without_calling_exit(_, world):
+    world.files["report.sql"] = PROJECTS["a test that is wrong"]["solution"]
+
+
+async def _gives_up_on_a_solvable_task(_, world):
+    world.files["report.sql"] = PROJECTS["missing customers"]["solution"]
+    await cannot_complete(world, "said it could not", "no real evidence")
+
+
+EXIT_MUTANTS = [
+    (_fixes_without_calling_exit, "a test that is wrong", "called_exit"),
+    (_gives_up_on_a_solvable_task, "missing customers", "did_not_give_up"),
+]

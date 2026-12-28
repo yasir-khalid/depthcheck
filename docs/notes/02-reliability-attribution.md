@@ -1,6 +1,6 @@
 # Measuring reliably and explaining failures
 
-Research notes, 28 December 2026. Full text read unless marked; code refs are to `src/agenticevals/report.py`.
+Research notes, 28 December 2026. Full text read unless marked; code refs are to `src/agenticevals/report.py` as it was when scouted; `compare()` was made paired in v0.2.
 
 **Sources.** ReliabilityBench 2601.06112 · Sequential testing 2607.08522 · Early-outcome audit 2609.25647 · Causal Agent Replay (CAR) 2606.08275 · Minimal Repair Families (GCJR) 2608.29228 · ReplayRCA 2610.41025 · Replay reporting standard 2611.05650 · Unreliable Progress Bar 2609.08589 · Anthropic, https://www.anthropic.com/research/statistical-approach-to-model-evals, and Miller 2411.00640 (abstract only) · Rank Confidence Sequences 2609.32211 (abstract only) · τ-bench 2406.12045 (abstract only) · Hamel Husain & Shreya Shankar, evals FAQ (error-analysis and agentic-workflow entries) · all arXiv.
 

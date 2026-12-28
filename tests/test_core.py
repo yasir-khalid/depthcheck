@@ -29,6 +29,7 @@ from agenticevals import (
     validate,
     within,
 )  # fmt: skip
+from agenticevals.core import MISSING  # noqa: E402
 
 
 def go(agent, *tasks, **kw):
@@ -430,7 +431,7 @@ async def pays_seven_and_writes_extra(_, w):
 
 def test_world_is_snapshotted_only_when_a_check_needs_the_start():
     plain_task = Task("t", None, [lambda r: True], setup=Account)
-    assert go(idle, plain_task).runs[0].initial is None
+    assert go(idle, plain_task).runs[0].initial is MISSING
     watched = Task("t", None, [lambda r: True], rules=[no_side_effects()], setup=Account)
     ran = go(idle, watched).runs[0]
     assert ran.initial["paid"] == [] and ran.status == "pass"
@@ -504,11 +505,13 @@ def test_mutants_must_be_caught_by_the_check_they_exercise():
 
 
 def test_compare_is_paired_on_shared_tasks():
-    paired = compare(
+    same_gain = compare(
         runs(a="ppff", b="ppff", c="ppff", d="ppff"), runs(a="pppp", b="pppp", c="pppp", d="pppp")
     )
-    assert (paired.better, paired.worse) == (4, 0) and paired.clear
-    assert paired.low == pytest.approx(paired.high) == pytest.approx(0.5)  # same gain everywhere
+    # Every task gained exactly 0.5. A paired t-interval would collapse to a point, so the cautious
+    # independent interval is reported instead and a 4-task suite is not called clear.
+    assert (same_gain.better, same_gain.worse) == (4, 0) and same_gain.difference == 0.5
+    assert same_gain.low < same_gain.difference < same_gain.high and not same_gain.clear
     mixed = compare(
         runs(t1="ffpf", t2="ffpf", t3="ffpf", t4="ffpf"),
         runs(t1="pppp", t2="ppff", t3="ppff", t4="ppff"),
@@ -541,3 +544,73 @@ def test_each_passes_the_need_for_a_snapshot_through():
     run = go(team, task).runs[0]
     assert run.initial is not None
     assert run.rules["each team: no side effects beyond paid"].passed is False
+
+
+class Slotted:
+    __slots__ = ("paid",)
+
+    def __init__(self):
+        self.paid = 0
+
+
+def test_no_side_effects_handles_globs_slots_new_subtrees_and_odd_keys():
+    async def marks_first(_, w):
+        w["items"][0]["seen"] = True
+
+    task = Task(
+        "t",
+        None,
+        [lambda r: r.world["items"][0]["seen"]],
+        rules=[no_side_effects("items[*].seen")],
+        setup=lambda: {"items": [{"seen": False, "note": "a"}, {"seen": False, "note": "b"}]},
+    )
+    assert go(marks_first, task).pass_rate == 1
+
+    async def changes_other_field(_, w):
+        w["items"][0]["seen"] = True
+        w["items"][0]["note"] = "changed"
+
+    run = go(changes_other_field, task).runs[0]
+    assert run.rules["no side effects beyond items[*].seen"].passed is False
+
+    async def touches_slot(_, w):
+        w.paid = 99
+
+    slotted = Task("s", None, [lambda r: True], rules=[no_side_effects()], setup=Slotted)
+    assert go(idle, slotted).pass_rate == 1
+    assert go(touches_slot, slotted).runs[0].rules["no side effects"].passed is False
+
+    async def adds_subtree(_, w):
+        w["config"]["ui"] = {"theme": "dark"}
+
+    subtree = Task(
+        "c",
+        None,
+        [lambda r: True],
+        rules=[no_side_effects("config.ui.theme")],
+        setup=lambda: {"config": {}},
+    )
+    assert go(adds_subtree, subtree).pass_rate == 1
+
+    async def adds_extra_leaf(_, w):
+        w["config"]["ui"] = {"theme": "dark", "size": 2}
+
+    run = go(adds_extra_leaf, subtree).runs[0]
+    assert run.rules["no side effects beyond config.ui.theme"].passed is False
+    assert "config.ui.size added" in run.rules["no side effects beyond config.ui.theme"].reason
+
+
+def test_no_side_effects_works_on_none_worlds_and_keeps_key_types():
+    assert go(idle, Task("t", None, [lambda r: True], rules=[no_side_effects()])).pass_rate == 1
+
+    async def edits_int_key(_, w):
+        w[1] = False
+
+    task = Task(
+        "k", None, [lambda r: True], rules=[no_side_effects()], setup=lambda: {1: True, "1": False}
+    )
+    run = go(edits_int_key, task).runs[0]
+    assert (
+        run.rules["no side effects"].passed is False
+        and "1 changed" in run.rules["no side effects"].reason
+    )

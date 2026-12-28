@@ -63,6 +63,9 @@ class Task:
             raise ValueError(f"task {self.id!r} needs at least one outcome check")
 
 
+MISSING = object()  # "no snapshot was taken", distinct from a world whose state is None
+
+
 @dataclass
 class Run:
     """One trial: everything a check may look at, then what the checks said."""
@@ -80,7 +83,7 @@ class Run:
     milestones: dict[str, Verdict] = field(default_factory=dict)
     cause: Cause | None = None  # filled in by diagnose()
     # The world's data before the agent ran, kept only when a check asks for it (side effects).
-    initial: Any = field(default=None, repr=False)
+    initial: Any = field(default=MISSING, repr=False)
 
     @property
     def status(self) -> str:

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Any
 
-from .core import Check, Run, Verdict, ask
+from .core import MISSING, Check, Run, Verdict, ask
 from .trace import METRICS, Span, state_of, text
 
 
@@ -70,6 +71,12 @@ def _short(x: Any) -> str:
     return t if len(t) <= 80 else f"{t[:79]}…"
 
 
+def _allowed(path: str, patterns: tuple[str, ...]) -> bool:
+    """`items[*].seen` matches any index: fnmatch alone would read [*] as a character class."""
+    canonical = re.sub(r"\[\d+\]", "#", path)  # items[0].seen -> items#.seen
+    return any(fnmatchcase(canonical, pattern.replace("[*]", "#")) for pattern in patterns)
+
+
 def _changes(
     before: Any, after: Any, path: str, allowed: tuple[str, ...], out: list[str], limit: int = 5
 ) -> None:
@@ -78,12 +85,19 @@ def _changes(
     if isinstance(before, dict) and isinstance(after, dict):
         for k in sorted(set(before) | set(after), key=str):
             where = f"{path}.{k}" if path else str(k)
-            if any(fnmatchcase(where, pattern) for pattern in allowed):
+            if _allowed(where, allowed):
                 continue
             if k not in before:
-                out.append(f"{where} added")
+                # A new subtree may hold both allowed and unallowed changes: look inside it.
+                if isinstance(after[k], dict) and after[k]:
+                    _changes({}, after[k], where, allowed, out, limit)
+                else:
+                    out.append(f"{where} added")
             elif k not in after:
-                out.append(f"{where} removed")
+                if isinstance(before[k], dict) and before[k]:
+                    _changes(before[k], {}, where, allowed, out, limit)
+                else:
+                    out.append(f"{where} removed")
             else:
                 _changes(before[k], after[k], where, allowed, out, limit)
         return
@@ -101,10 +115,12 @@ def no_side_effects(*allowed: str) -> Check:
     (dicts, lists, sets, dataclasses and attributes) with a snapshot taken before the agent ran.
     `allowed` are glob paths: `refunds`, `files.*`, `items[*].seen`. Changes outside the world
     object, such as files on disk or a remote service, are invisible here: check those directly.
+    The comparison is world-wide, so inside `each()` every agent sees the whole run's changes. If
+    you wrap this check, set `wrapper.needs_initial = True` so a trial still snapshots the world.
     """
 
     def check(run: Run) -> Verdict:
-        if run.initial is None:
+        if run.initial is MISSING:
             return Verdict(None, "no initial state was recorded for this run")
         out: list[str] = []
         _changes(run.initial, state_of(run.world), "", tuple(allowed), out)

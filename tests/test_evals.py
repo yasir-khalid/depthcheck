@@ -29,6 +29,7 @@ MUTANTS = {
     "audit": audit.MUTANTS,
     "audit-ledger": audit.LEDGER_MUTANTS,
     "coder": coder.MUTANTS,
+    "coder-exit": coder.EXIT_MUTANTS,
 }
 
 
@@ -88,4 +89,5 @@ def test_the_finish_gate_never_accepts_a_finish_while_the_board_is_incomplete():
         harness.chat = original
     assert run.status == "fail" and "did not finish in 2 turns" in (run.error or "")
     assert seen[1].startswith("Not finished.") and "4 memos have no verdict yet" in seen[1]
-    assert sum(s.kind == "gate" for s in run.trace.spans) == 2
+    gates = [s for s in run.trace.spans if s.kind == "gate"]
+    assert len(gates) == 2 and gates[0].output["rejected answer"] == "All done!"

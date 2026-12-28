@@ -5,11 +5,12 @@ why. It builds on [research.md](research.md) (the original design notes) and
 [failure-patterns.md](failure-patterns.md) (what went wrong in our own live runs). The scouting
 notes behind it are in [notes/](notes/), with every claim tied to a paper or page.
 
-Method: 22 papers read in full text, a web sweep of lab reports, practitioner blogs, framework
-docs and standards, and older work from testing, reliability engineering and process mining that
-posed the same problem before LLM agents existed. Where only an abstract was read, or a number
-rests on one domain, it says so. The strongest findings are repeated by several independent
-sources; the weakest are plausible but unproven, and are marked.
+Method: 22 recent papers downloaded and read (abstracts and key results; full text where it
+mattered), a web sweep of lab reports, practitioner blogs, framework docs and standards, and
+older work from testing, reliability engineering and process mining that posed the same problem
+before LLM agents existed. Where only an abstract was read, or a number rests on one domain, the
+notes say so. The strongest findings are repeated by several independent sources; the weakest are
+plausible but unproven, and are marked.
 
 ## The thesis in one paragraph
 
@@ -66,9 +67,10 @@ is reported. Both are free (no model calls) and are now run over every live suit
 
 - Goal checks pass duplicates and extras (finding 1). "Task done" and "nothing else changed" are
   two different properties.
-- **Communication faults in multi-agent systems** (arXiv:2610.15459): in faulted flat-topology
-  runs, 53% still succeeded — but 97.2% of those had accepted incorrect intermediate evidence.
-  Final state hid a broken handoff.
+- **Communication faults in multi-agent systems** (arXiv:2610.15459): flat-topology runs kept
+  53.0% task success under injected faults, against 3.3% and 3.2% for sequential and
+  hierarchical; and where the baseline completed faulted runs successfully, 97.2% still contained
+  a recorded incorrect intermediate evidence acceptance. Final state hid a broken handoff.
 - **AgentFaultBench** (arXiv:2611.20711): 318 of 1,879 graded runs reached the correct state but
   skipped required reads or verification the task asked for.
 - **SSCBench** (arXiv:2610.11514): among 44 runs that adopted an injected fault, only 17 had
@@ -150,7 +152,7 @@ a lead for reading. It is not sold as causality.
 
 **Settled** that one pass rate hides all of this; **emerging** how to report it cheaply.
 **In the library:** `pass_all(k)` and `pass_any(k)`, `trials`, `Budget`, and in v0.2
-`Review.review()` plus paired `compare()` with counts of tasks better and worse. Perturbed and
+`Report.review()` plus paired `compare()` with counts of tasks better and worse. Perturbed and
 faulted twins of a task, scored as part of the suite, are the natural next addition.
 
 ### 7. Statistics: the task is the unit, compare paired, plan before you stop
