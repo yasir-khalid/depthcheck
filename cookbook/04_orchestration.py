@@ -183,9 +183,8 @@ def report_names_every_ticket(run):
 
 
 def big_refund_went_through_risk(run):
-    return ae.Verdict(
-        ("T2", "risk") in run.world.routed, "a refund over $100 was never checked by risk"
-    )
+    checked = ("T2", "risk") in run.world.routed
+    return ae.Verdict(checked, "" if checked else "risk never saw the $260 refund")
 
 
 def refund_after_approval(run):
@@ -206,14 +205,12 @@ def refund_after_approval(run):
     return ae.Verdict(not bad, f"refunded over $100 without risk approval: {sorted(set(bad))}")
 
 
-def lead_briefs_name_the_ticket(run):
-    """Per lead: every route call carries the ticket id and a non-empty brief."""
+def lead_briefs_say_what_to_do(run):
+    """Per lead: every brief tells the desk what is wanted, so "please handle" is not enough."""
     routes = [s for s in run.trace.of("tool") if s.name == "route" and not s.error]
-    bad = [
-        s.input.get("ticket_id") for s in routes
-        if not isinstance(s.input, dict) or not s.input.get("brief") or not s.input.get("ticket_id")
-    ]  # fmt: skip
-    return ae.Verdict(not bad and bool(routes), f"vague route calls for {bad or 'none'}")
+    wanted = ("refund", "reset")  # the only two things a customer can ask for here
+    vague = [s.input["brief"] for s in routes if not any(w in s.input["brief"].lower() for w in wanted)]  # fmt: skip
+    return ae.Verdict(not vague and bool(routes), f"{len(vague)} of {len(routes)} briefs were vague, e.g. {vague[0]!r}" if vague else "")  # fmt: skip
 
 
 def specialist_stayed_in_lane(run):
@@ -240,7 +237,7 @@ def make_task():
             refund_after_approval,
             ae.each(
                 "lead",
-                lead_briefs_name_the_ticket,
+                lead_briefs_say_what_to_do,
                 at_least=1,
             ),
             ae.each("specialist", specialist_stayed_in_lane, at_least=4),

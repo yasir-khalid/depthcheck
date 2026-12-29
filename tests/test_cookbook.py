@@ -39,6 +39,7 @@ EXPECT = {
         "=== good_lead: pass",
         "=== leaky_lead: fail",
         "big_refund_went_through_risk",
+        "4 of 4 briefs were vague",
     ],
     "05_swarm.py": [
         "task problems: none",
@@ -65,7 +66,7 @@ EXPECT = {
     "08_judges.py": [
         "Calibration of the grounded judge",
         "disagrees on made-up",
-        "A split panel leaves the run undecided",
+        "A split panel leaves the run undecided: unknown",
         "claims judge on an inflated reply: False",
     ],
 }

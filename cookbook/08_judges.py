@@ -131,9 +131,9 @@ async def main():
         }
 
     panel = ae.judge(GROUNDED, llm=[fake_grounded_judge(strict=True), lenient], name="panel")
-    # Grade a saved run that one judge fails and the other passes (the fabricated 99.9% figure).
-    r = make_run(*LABELLED[3][:3])
-    await ae.grade(ae.Task("research", "What is the uptime target?", [panel]), r)
+    # Grade a saved run that one judge fails and the other passes (open "24 hours a day").
+    r = make_run(*LABELLED[2][:3])
+    await ae.grade(ae.Task("research", "What are the support hours?", [panel]), r)
     print(
         "\nA split panel leaves the run undecided:", r.status, "|", r.outcome["panel"].reason[:90]
     )

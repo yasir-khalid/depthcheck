@@ -166,3 +166,15 @@ Sync pass: every guide, cookbook and live-suite doc checked against the code.
   `evals/README.md`.
 
 126 tests, CI green.
+
+## v0.5.2 — 29 December 2026
+
+Two cookbooks did not show what they said they showed. No library changes.
+
+### Fixed
+
+- **Cookbook 8**: the "split panel" example used a run both judges passed, so it printed `pass`. It
+  now uses a run they disagree on, and prints `unknown`.
+- **Cookbook 4**: the check on the lead's briefs only asked that a brief was not empty, so
+  "please handle" passed. It now asks that the brief says what is wanted, and fails the vague lead.
+- `tests/test_cookbook.py` checks both lessons.
